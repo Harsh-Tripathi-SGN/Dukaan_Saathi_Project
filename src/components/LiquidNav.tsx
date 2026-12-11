@@ -1,12 +1,15 @@
 "use client";
 
 import React, { useLayoutEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
 import {
   Bell,
   BookOpenCheck,
   Brain,
   Home,
+  LogOut,
   Moon,
   Package,
   Plus,
@@ -18,6 +21,8 @@ import {
   Users,
 } from "lucide-react";
 import { BusinessDTO } from "@/lib/types";
+import { signOut } from "@/lib/auth/client";
+import { useAuthSession } from "@/lib/auth/use-auth-session";
 
 export type NavTabId = "today" | "stock" | "suppliers" | "purchases" | "pilot";
 
@@ -134,6 +139,10 @@ export function TopBar({
   onOpenOnboarding: () => void;
 }) {
   const [shopMenuOpen, setShopMenuOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const session = useAuthSession();
+  const router = useRouter();
+  const initials = (session?.ownerName || business.ownerName).slice(0, 2).toUpperCase();
 
   return (
     <header className="sticky top-0 z-30 mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 pt-4 pb-2 md:px-8">
@@ -228,14 +237,65 @@ export function TopBar({
           {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenOnboarding}
-          title="Shop Setup & Opening Balances"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#cfe3dc] text-[13px] font-bold text-[#0f2942] transition active:scale-95 cursor-pointer"
-        >
-          {business.ownerName.slice(0, 2).toUpperCase()}
-        </button>
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setAccountOpen((v) => !v)}
+            title="Account"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#cfe3dc] text-[13px] font-bold text-[#0f2942] transition active:scale-95 cursor-pointer"
+          >
+            {initials}
+          </button>
+          {accountOpen && (
+            <div className="glass-card absolute right-0 top-12 z-50 w-56 p-2">
+              <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                {session ? session.email : "Account"}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountOpen(false);
+                  onOpenOnboarding();
+                }}
+                className="mt-1 flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left text-[13px] font-semibold hover:bg-[var(--surface-track)] cursor-pointer"
+              >
+                <Settings className="h-4 w-4" />
+                Shop setup
+              </button>
+              {session ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setAccountOpen(false);
+                    await signOut();
+                    router.push("/login");
+                  }}
+                  className="mt-1 flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left text-[13px] font-semibold text-[#c8553d] hover:bg-[#c8553d]/10 cursor-pointer"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Log out
+                </button>
+              ) : (
+                <>
+                  <Link
+                    href="/login"
+                    onClick={() => setAccountOpen(false)}
+                    className="mt-1 flex w-full items-center rounded-2xl px-3 py-2 text-[13px] font-semibold hover:bg-[var(--surface-track)]"
+                  >
+                    Log in
+                  </Link>
+                  <Link
+                    href="/signup"
+                    onClick={() => setAccountOpen(false)}
+                    className="mt-1 flex w-full items-center rounded-2xl bg-[var(--hero-obsidian)] px-3 py-2 text-[13px] font-semibold text-[var(--hero-obsidian-ink)]"
+                  >
+                    Create account
+                  </Link>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );
