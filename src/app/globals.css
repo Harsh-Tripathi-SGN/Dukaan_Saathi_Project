@@ -1,0 +1,188 @@
+@import "tailwindcss";
+
+:root,
+html[data-theme="light"] {
+  --bg: #efefec;
+  --ink: #111315;
+  --ink-muted: #5c6166;
+  --surface-glass: rgba(255, 255, 255, 0.78);
+  --surface-solid: #ffffff;
+  --surface-track: rgba(17, 19, 21, 0.06);
+  --border-subtle: rgba(17, 19, 21, 0.08);
+  --hero-obsidian: #111315;
+  --hero-obsidian-ink: #fafafa;
+  --hero-sky: #c7dbf7;
+  --hero-sky-ink: #0f2942;
+  --accent-coral: #c8553d;
+  --accent-sage: #2f7a53;
+  --accent-amber: #a86b1a;
+  --pill-bg: #111315;
+  --pill-ink: #fafafa;
+  --shadow-card: 0 12px 32px -12px rgba(17, 19, 21, 0.08), 0 2px 6px rgba(17, 19, 21, 0.03);
+}
+
+html[data-theme="dark"] {
+  --bg: #111315;
+  --ink: #f4f4f1;
+  --ink-muted: #9ca3af;
+  --surface-glass: rgba(28, 31, 35, 0.78);
+  --surface-solid: #1a1d21;
+  --surface-track: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --hero-obsidian: #f4f4f1;
+  --hero-obsidian-ink: #111315;
+  --hero-sky: #1e3552;
+  --hero-sky-ink: #dceafb;
+  --accent-coral: #e87a64;
+  --accent-sage: #58b985;
+  --accent-amber: #e2a44c;
+  --pill-bg: #f4f4f1;
+  --pill-ink: #111315;
+  --shadow-card: 0 14px 36px -12px rgba(0, 0, 0, 0.45);
+}
+
+@theme inline {
+  --font-sans: var(--font-urbanist), ui-sans-serif, system-ui, sans-serif;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-urbanist), ui-sans-serif, system-ui, sans-serif;
+  overflow-x: hidden;
+  transition: background-color 0.35s ease, color 0.35s ease;
+}
+
+/* Cadra-style Organic Ambient Mesh Backdrop */
+.mesh {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.mesh__blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(88px);
+  opacity: 0.45;
+  will-change: transform;
+}
+
+html[data-theme="dark"] .mesh__blob {
+  opacity: 0.22;
+}
+
+.mesh__a {
+  width: 44vw;
+  height: 44vw;
+  min-width: 300px;
+  min-height: 300px;
+  top: -12%;
+  left: -8%;
+  background: radial-gradient(circle, #b9d5f8 0%, transparent 72%);
+  animation: meshFloatA 20s ease-in-out infinite alternate;
+}
+
+.mesh__b {
+  width: 42vw;
+  height: 42vw;
+  min-width: 280px;
+  min-height: 280px;
+  top: 22%;
+  right: -10%;
+  background: radial-gradient(circle, #f3e2c8 0%, transparent 72%);
+  animation: meshFloatB 24s ease-in-out infinite alternate;
+}
+
+.mesh__c {
+  width: 38vw;
+  height: 38vw;
+  min-width: 260px;
+  min-height: 260px;
+  bottom: -14%;
+  left: 28%;
+  background: radial-gradient(circle, #cce8d8 0%, transparent 72%);
+  animation: meshFloatC 22s ease-in-out infinite alternate;
+}
+
+@keyframes meshFloatA {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(6vw, 4vh, 0) scale(1.08); }
+}
+
+@keyframes meshFloatB {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(-5vw, 6vh, 0) scale(0.95); }
+}
+
+@keyframes meshFloatC {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(4vw, -5vh, 0) scale(1.06); }
+}
+
+/* Surfaces & Cards */
+.glass-card {
+  background: var(--surface-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  border-radius: 26px;
+}
+
+.hero-obsidian {
+  background: var(--hero-obsidian);
+  color: var(--hero-obsidian-ink);
+  box-shadow: 0 18px 40px -16px rgba(17, 19, 21, 0.35);
+  border-radius: 26px;
+}
+
+.hero-sky {
+  background: var(--hero-sky);
+  color: var(--hero-sky-ink);
+  box-shadow: var(--shadow-card);
+  border-radius: 26px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signature Cadra Liquid Ink Pill (Dual-layer clipped elastic pill) */
+.ttabs__track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.ttabs__pill {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--pill-bg);
+  color: var(--pill-ink);
+  pointer-events: none;
+  transition: clip-path 480ms cubic-bezier(0.22, 1.18, 0.36, 1);
+  will-change: clip-path;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
