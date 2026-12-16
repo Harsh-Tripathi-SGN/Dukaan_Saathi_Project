@@ -757,3 +757,41 @@ export async function deleteShopAliasDb(
   await prisma.shopAlias.deleteMany({ where: { id: aliasId } });
   return getDashboardSnapshotDb(businessId);
 }
+
+export async function onboardShopDb(input: {
+  businessId?: string;
+  shopName: string;
+  ownerName: string;
+  businessType: string;
+  aiConsentAccepted: boolean;
+  openingStock: Array<{
+    name: string;
+    unit: string;
+    currentStock: number;
+    lowStockThreshold?: number;
+  }>;
+  openingSuppliers: Array<{
+    name: string;
+    phone?: string;
+    existingDue: number;
+  }>;
+}): Promise<DashboardSnapshot> {
+  const prisma = getPrisma();
+  const biz = input.businessId
+    ? await prisma.business.findUnique({ where: { id: input.businessId } })
+    : await prisma.business.findFirst({ orderBy: { createdAt: "asc" } });
+  if (!biz) throw new Error("Business not found.");
+
+  await prisma.business.update({
+    where: { id: biz.id },
+    data: {
+      name: input.shopName.trim() || biz.name,
+      ownerName: input.ownerName.trim() || biz.ownerName,
+      businessType: input.businessType || biz.businessType,
+      onboardingCompleted: true,
+      ...(input.aiConsentAccepted ? { aiConsentAcceptedAt: new Date() } : {}),
+    },
+  });
+
+  return getDashboardSnapshotDb(biz.id);
+}

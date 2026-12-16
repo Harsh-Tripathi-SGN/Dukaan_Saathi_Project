@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2 } from "lucide-react";
 import { DashboardSnapshot } from "@/lib/types";
+import { getAuthSession } from "@/lib/auth/client";
 import {
   FloatingLeftDock,
   MobileBottomDock,
@@ -36,6 +37,40 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  // Sync signed-up ownerName & shopName into the active business on first load
+  useEffect(() => {
+    const session = getAuthSession();
+    if (!session) return;
+    const nextOwner = session.ownerName?.trim();
+    const nextShop = session.shopName?.trim();
+    if (!nextOwner && !nextShop) return;
+
+    const needsSync =
+      (nextOwner && nextOwner !== snapshot.business.ownerName) ||
+      (nextShop && nextShop !== snapshot.business.name);
+    if (!needsSync) return;
+
+    fetch("/api/onboarding", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        businessId: snapshot.business.id,
+        shopName: nextShop || snapshot.business.name,
+        ownerName: nextOwner || snapshot.business.ownerName,
+        businessType: snapshot.business.businessType,
+        aiConsentAccepted: true,
+        openingStock: [],
+        openingSuppliers: [],
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.snapshot) setSnapshot(data.snapshot);
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const showToast = (msg: string) => {
     setToast(msg);

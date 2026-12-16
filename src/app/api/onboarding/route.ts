@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { onboardShop } from "@/lib/erp/transactions";
+import { erpService } from "@/lib/erp/service";
 import { resetDemoStore } from "@/lib/store/demo-store";
 
 export async function POST(req: NextRequest) {
@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
       resetDemoStore();
       return NextResponse.json({ ok: true });
     }
-    const snapshot = onboardShop(body);
+    const snapshot = await erpService.onboard(body);
     return NextResponse.json({ snapshot });
   } catch (error) {
     return NextResponse.json(

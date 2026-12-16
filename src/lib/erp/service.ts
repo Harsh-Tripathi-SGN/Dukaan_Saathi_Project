@@ -5,6 +5,7 @@ import {
   confirmPurchaseDb,
   deleteShopAliasDb,
   getDashboardSnapshotDb,
+  onboardShopDb,
   recordSupplierPaymentDb,
   reversePurchaseDb,
 } from "./prisma-repo";
@@ -67,7 +68,7 @@ export const erpService = {
       : adjustInventoryStock(input);
   },
   async onboard(input: Parameters<typeof onboardShop>[0]) {
-    return onboardShop(input);
+    return useLiveDatabase() ? onboardShopDb(input) : onboardShop(input);
   },
   async actOnAlert(
     alertId: string,
