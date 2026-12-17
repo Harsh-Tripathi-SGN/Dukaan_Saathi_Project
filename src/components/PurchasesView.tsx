@@ -167,23 +167,23 @@ export function PurchasesView({
                   {!isReversed && (
                     <>
                       {confirmReverseId === p.id ? (
-                        <div className="flex items-center gap-1.5 rounded-2xl bg-[#c8553d]/12 p-2 text-[12px]">
-                          <ShieldAlert className="h-4 w-4 text-[#c8553d]" />
-                          <span className="font-semibold text-[#c8553d]">
-                            Undo stock & due?
+                        <div className="inline-flex max-w-full flex-nowrap items-center gap-1.5 rounded-full bg-[#c8553d]/12 px-2.5 py-1.5 text-[12px]">
+                          <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#c8553d]" />
+                          <span className="whitespace-nowrap font-semibold text-[#c8553d]">
+                            Undo stock &amp; due?
                           </span>
                           <button
                             type="button"
                             disabled={reversingId === p.id}
                             onClick={() => handleReverse(p.id)}
-                            className="rounded-full bg-[#c8553d] px-3 py-1 font-bold text-white cursor-pointer"
+                            className="shrink-0 whitespace-nowrap rounded-full bg-[#c8553d] px-2.5 py-1 font-bold text-white transition active:scale-95 cursor-pointer"
                           >
                             {reversingId === p.id ? "Reversing..." : "Yes, Reverse"}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmReverseId(null)}
-                            className="rounded-full bg-[var(--surface-solid)] px-2.5 py-1 font-semibold cursor-pointer"
+                            className="shrink-0 whitespace-nowrap rounded-full bg-[var(--surface-solid)] px-2.5 py-1 font-semibold transition active:scale-95 cursor-pointer"
                           >
                             No
                           </button>

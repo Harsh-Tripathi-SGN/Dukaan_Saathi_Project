@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { motion } from "motion/react";
+import React, { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -271,6 +271,24 @@ function AttentionRow({
   onRestock: () => void;
   onPay: () => void;
 }) {
+  const [confirmDismiss, setConfirmDismiss] = useState(false);
+  const dismissBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!confirmDismiss) return;
+    const handlePointerDownOutside = (event: PointerEvent) => {
+      if (
+        dismissBtnRef.current &&
+        !dismissBtnRef.current.contains(event.target as Node)
+      ) {
+        setConfirmDismiss(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDownOutside, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDownOutside, true);
+    };
+  }, [confirmDismiss]);
   const dotColor =
     alert.severity === "URGENT"
       ? "bg-[#c8553d]"
@@ -335,14 +353,41 @@ function AttentionRow({
           <span>Later</span>
         </button>
 
-        <button
+        <motion.button
+          ref={dismissBtnRef}
+          layout
+          transition={{ type: "spring", stiffness: 420, damping: 28 }}
           type="button"
-          onClick={() => onAction(alert.id, "IGNORED")}
-          title="Ignore"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--surface-track)] text-[var(--ink-muted)] transition active:scale-95 cursor-pointer"
+          onClick={() => {
+            if (confirmDismiss) {
+              onAction(alert.id, "IGNORED");
+            } else {
+              setConfirmDismiss(true);
+            }
+          }}
+          title={confirmDismiss ? "Confirm dismiss" : "Ignore"}
+          className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full text-[12px] font-semibold transition-colors active:scale-95 cursor-pointer ${
+            confirmDismiss
+              ? "bg-[#c8553d] px-3 text-white"
+              : "w-8 bg-[var(--surface-track)] text-[var(--ink-muted)]"
+          }`}
         >
-          <X className="h-3.5 w-3.5" />
-        </button>
+          <X className="h-3.5 w-3.5 shrink-0" />
+          <AnimatePresence initial={false}>
+            {confirmDismiss && (
+              <motion.span
+                key="dismiss-label"
+                initial={{ opacity: 0, width: 0 }}
+                animate={{ opacity: 1, width: "auto" }}
+                exit={{ opacity: 0, width: 0 }}
+                transition={{ duration: 0.18 }}
+                className="whitespace-nowrap"
+              >
+                Dismiss
+              </motion.span>
+            )}
+          </AnimatePresence>
+        </motion.button>
       </div>
     </motion.div>
   );

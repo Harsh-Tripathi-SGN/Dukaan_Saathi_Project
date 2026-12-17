@@ -145,7 +145,7 @@ export function TopBar({
   const initials = (session?.ownerName || business.ownerName).slice(0, 2).toUpperCase();
 
   return (
-    <header className="sticky top-0 z-30 mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 pt-4 pb-2 md:px-8">
+    <header className="sticky top-0 z-30 mx-auto flex w-full max-w-6xl items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg)_84%,transparent)] px-4 py-3 backdrop-blur-xl md:px-8">
       {/* Brand + Shop Switcher */}
       <div className="relative flex items-center gap-3">
         <button
@@ -247,9 +247,12 @@ export function TopBar({
             {initials}
           </button>
           {accountOpen && (
-            <div className="glass-card absolute right-0 top-12 z-50 w-56 p-2">
-              <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                {session ? session.email : "Account"}
+            <div className="absolute right-0 top-12 z-50 w-60 rounded-3xl border border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--surface-solid)_92%,transparent)] p-2 shadow-xl backdrop-blur-2xl">
+              <p
+                title={session?.ownerName || business.ownerName || "Account"}
+                className="truncate px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]"
+              >
+                {session?.ownerName || business.ownerName || "Account"}
               </p>
               <button
                 type="button"
