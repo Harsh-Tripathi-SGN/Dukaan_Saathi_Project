@@ -172,7 +172,7 @@ function CheckEmailCard({ email }: { email: string }) {
   );
 }
 
-export function LoginScreen() {
+export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -193,8 +193,12 @@ export function LoginScreen() {
         setError("Confirm your email, then log in.");
         return;
       }
-      router.push("/");
-      router.refresh();
+      if (onSuccess) {
+        onSuccess();
+      } else {
+        router.push("/");
+        router.refresh();
+      }
     } finally {
       setSaving(false);
     }

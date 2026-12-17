@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2 } from "lucide-react";
 import { DashboardSnapshot } from "@/lib/types";
 import { getAuthSession } from "@/lib/auth/client";
+import { LoginScreen } from "@/components/AuthScreens";
 import {
   FloatingLeftDock,
   MobileBottomDock,
@@ -33,15 +34,20 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [authState, setAuthState] = useState<"checking" | "unauthenticated" | "authenticated">("checking");
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  // Sync signed-up ownerName & shopName into the active business on first load
+  // Gate homepage behind login & sync signed-up ownerName & shopName into the active business
   useEffect(() => {
     const session = getAuthSession();
-    if (!session) return;
+    if (!session) {
+      setAuthState("unauthenticated");
+      return;
+    }
+    setAuthState("authenticated");
     const nextOwner = session.ownerName?.trim();
     const nextShop = session.shopName?.trim();
     if (!nextOwner && !nextShop) return;
@@ -128,6 +134,20 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
     { id: "purchases", label: "Bills & Pay" },
     { id: "pilot", label: "Pilot" },
   ];
+
+  if (authState === "checking") {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#efefec] text-[#111315]">
+        <div className="glass-card px-6 py-4 text-[15px] font-semibold">
+          Loading Dukaan Saathi...
+        </div>
+      </div>
+    );
+  }
+
+  if (authState === "unauthenticated") {
+    return <LoginScreen onSuccess={() => setAuthState("authenticated")} />;
+  }
 
   return (
     <div className="relative min-h-screen pb-24 md:pb-12">
