@@ -40,18 +40,61 @@ export interface ProductDTO {
   updatedAt: string;
 }
 
+export type SupplierKind = "SUPPLIER" | "WHOLESALER";
+
 export interface SupplierDTO {
   id: string;
   businessId: string;
   name: string;
+  contactPerson: string | null;
+  role: string | null;
+  email: string | null;
   phone: string | null;
   whatsapp: string | null;
+  city: string | null;
+  category: string;
+  kind: SupplierKind;
+  starred: boolean;
+  rating: number;
+  paymentTerms: number;
+  leadTimeDays: number;
+  onTimeRate: number;
   openingDue: number;
   totalPurchases: number;
   totalPaid: number;
   currentDue: number;
   nextDueDate: string | null;
   isActive: boolean;
+  createdAt?: string;
+}
+
+export interface QuoteBidDTO {
+  id: string;
+  quoteId: string;
+  supplierId: string;
+  supplierName: string;
+  unitPrice: number;
+  leadDays: number;
+  note: string | null;
+  substituteOf: string | null;
+  createdAt: string;
+}
+
+export interface QuoteRequestDTO {
+  id: string;
+  businessId: string;
+  number: string;
+  title: string;
+  productId: string;
+  productName: string;
+  productUnit: string;
+  currentUnitCost: number | null;
+  quantity: number;
+  dueDays: number;
+  status: "OPEN" | "AWARDED";
+  awardedSupplierId: string | null;
+  createdAt: string;
+  bids: QuoteBidDTO[];
 }
 
 export interface PurchaseItemDTO {
@@ -172,8 +215,22 @@ export interface ParsedLineItemDraft {
   missingFields: string[];
 }
 
+export interface ParsedSupplierDraft {
+  name: string;
+  contactPerson: string | null;
+  role: string | null;
+  phone: string | null;
+  whatsapp: string | null;
+  email: string | null;
+  city: string | null;
+  category: string | null;
+  kind: SupplierKind;
+  openingDue: number | null;
+  paymentTerms: number | null;
+}
+
 export interface ParsedTransactionDraft {
-  intent: "PURCHASE" | "SUPPLIER_PAYMENT" | "UNKNOWN";
+  intent: "PURCHASE" | "SUPPLIER_PAYMENT" | "ADD_SUPPLIER" | "UNKNOWN";
   rawInput: string;
   sanitizedInput: string;
   supplierRawText: string;
@@ -181,6 +238,7 @@ export interface ParsedTransactionDraft {
   supplierName: string;
   supplierNeedsDisambiguation: boolean;
   supplierCandidates: DisambiguationOption[];
+  newSupplierDraft?: ParsedSupplierDraft | null;
   items: ParsedLineItemDraft[];
   totalAmount: number | null;
   paidAmount: number;
@@ -213,4 +271,5 @@ export interface DashboardSnapshot {
   alerts: AlertDTO[];
   aliases: ShopAliasDTO[];
   pilotEvents: PilotMetricEventDTO[];
+  quoteRequests: QuoteRequestDTO[];
 }

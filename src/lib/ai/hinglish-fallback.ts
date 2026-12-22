@@ -1,9 +1,11 @@
 import {
   ParsedLineItemDraft,
+  ParsedSupplierDraft,
   ParsedTransactionDraft,
   ProductDTO,
   ShopAliasDTO,
   SupplierDTO,
+  SupplierKind,
 } from "../types";
 import { resolveRelativeDueDate } from "../erp/calculations";
 import { resolveProductMatch, resolveSupplierMatch } from "../erp/memory-engine";
@@ -59,6 +61,99 @@ function parseMoneyNumber(raw: string): number {
   return Number(raw.replace(/,/g, ""));
 }
 
+function extractAddSupplierDraft(text: string): ParsedSupplierDraft | null {
+  const lower = text.toLowerCase();
+  const isAddSupplier =
+    /\b(?:add|create|new|save|naya|nayi|jodo)\s+(?:a\s+|new\s+)?(?:supplier|vendor|wholesaler|distributor|dealer|contact)\b/i.test(
+      lower
+    ) ||
+    /\b(?:supplier|vendor|wholesaler|distributor|contact)\s+(?:add|create|save|jodo|jodna|banana)\b/i.test(
+      lower
+    );
+
+  if (!isAddSupplier) return null;
+
+  // Kind
+  let kind: SupplierKind = "SUPPLIER";
+  if (/\bwholesaler|wholesale\b/i.test(lower)) kind = "WHOLESALER";
+
+  // Extract phone (10-13 digits optionally with +91 or spaces/hyphens)
+  const phoneMatch = text.match(
+    /(?:\+?91[\s-]*)?([6-9]\d{4}[\s-]?\d{5}|\b\d{10}\b)/
+  );
+  const rawPhone = phoneMatch ? phoneMatch[1].replace(/[\s-]/g, "") : null;
+  const phone = rawPhone
+    ? rawPhone.length === 10
+      ? `+91${rawPhone}`
+      : `+${rawPhone}`
+    : null;
+  const whatsapp = rawPhone
+    ? rawPhone.length === 10
+      ? `91${rawPhone}`
+      : rawPhone
+    : null;
+
+  // Email
+  const emailMatch = text.match(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i);
+  const email = emailMatch ? emailMatch[0] : null;
+
+  // City
+  const cityMatch = text.match(
+    /\b(?:city|from|at|in|shahar)\s+([a-zA-Z][a-zA-Z\s]{1,24}?)(?=\s*(?:,|\.|phone|mobile|number|email|category|supply|supplies|opening|due|net|\d|$))/i
+  );
+  const city = cityMatch ? cityMatch[1].trim() : null;
+
+  // Category
+  const catMatch = text.match(
+    /\b(?:category|sells|supplies|supply|deals in|dete hain|ka kaam)\s*(?:is|:)?\s*([a-zA-Z0-9&\s]{2,32}?)(?=\s*(?:,|\.|phone|mobile|number|email|city|opening|due|net|$))/i
+  );
+  const category = catMatch ? catMatch[1].trim() : null;
+
+  // Opening due
+  const dueMatch = text.match(
+    /\b(?:opening due|opening balance|due|baki|baaki|udhar)\s*(?:of|is|:)?\s*(?:₹|rs\.?)?\s*([\d,]+(?:\.\d+)?)/i
+  );
+  const openingDue = dueMatch ? parseMoneyNumber(dueMatch[1]) : null;
+
+  // Payment terms
+  const termsMatch = text.match(/\bnet\s*(\d{1,2})\b/i);
+  const paymentTerms = termsMatch ? Number(termsMatch[1]) : null;
+
+  // Name: clean trigger words and extract leading entity phrase
+  let nameCandidate = "";
+  const explicitAfterKeyword = text.match(
+    /\b(?:supplier|vendor|wholesaler|distributor|contact)\s+(?:named|name\s+is|called)?\s*([a-zA-Z0-9][a-zA-Z0-9&\s.'-]{1,40}?)(?=\s*(?:,|\.|phone|mobile|mob|number|no\.?|email|city|from|category|sells|supplies|opening|due|add|karo|$))/i
+  );
+  if (explicitAfterKeyword) {
+    nameCandidate = explicitAfterKeyword[1].trim();
+  } else {
+    const beforeKeyword = text.match(
+      /^(?:add|new|naya|save)?\s*([a-zA-Z0-9][a-zA-Z0-9&\s.'-]{1,36}?)\s+(?:as\s+(?:a\s+)?)?(?:supplier|vendor|wholesaler|distributor|contact)\b/i
+    );
+    if (beforeKeyword) nameCandidate = beforeKeyword[1].trim();
+  }
+
+  // Strip stray trailing helper words like "ko", "add", "new"
+  nameCandidate = nameCandidate
+    .replace(/\b(ko|se|add|karo|jodo|new|naya)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return {
+    name: nameCandidate,
+    contactPerson: null,
+    role: "Owner",
+    phone,
+    whatsapp,
+    email,
+    city,
+    category: category || "General",
+    kind,
+    openingDue,
+    paymentTerms,
+  };
+}
+
 export function fallbackParseHinglish(params: {
   rawInput: string;
   sanitizedInput: string;
@@ -73,6 +168,35 @@ export function fallbackParseHinglish(params: {
 
   const learnedMappingsUsed: ParsedTransactionDraft["learnedMappingsUsed"] = [];
   const uncertainQuestions: string[] = [];
+
+  // Check ADD_SUPPLIER intent first
+  const supplierDraft = extractAddSupplierDraft(text);
+  if (supplierDraft) {
+    if (!supplierDraft.name) {
+      uncertainQuestions.push("What is the supplier's name?");
+    }
+    return {
+      intent: "ADD_SUPPLIER",
+      rawInput: params.rawInput,
+      sanitizedInput: text,
+      supplierRawText: supplierDraft.name,
+      supplierId: null,
+      supplierName: supplierDraft.name,
+      supplierNeedsDisambiguation: false,
+      supplierCandidates: [],
+      newSupplierDraft: supplierDraft,
+      items: [],
+      totalAmount: null,
+      paidAmount: 0,
+      dueDateIso: null,
+      dueDateLabel: null,
+      paymentMode: "CASH",
+      confidence: supplierDraft.name ? 0.94 : 0.7,
+      notes: null,
+      learnedMappingsUsed,
+      uncertainQuestions,
+    };
+  }
 
   // Detect supplier
   const supplierRawText = extractSupplierText(text);

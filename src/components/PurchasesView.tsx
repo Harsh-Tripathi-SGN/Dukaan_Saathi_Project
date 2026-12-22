@@ -1,21 +1,38 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { RotateCcw, ShieldAlert } from "lucide-react";
+import { CalendarDays, List, RotateCcw, ShieldAlert } from "lucide-react";
 import { DashboardSnapshot } from "@/lib/types";
 import { formatINR } from "@/lib/erp/calculations";
+import { LedgerCalendar } from "./LedgerCalendar";
 
 export function PurchasesView({
   snapshot,
   onSnapshotUpdate,
+  initialViewMode = "list",
+  initialSelectedDate = null,
+  onConsumedInitialView,
 }: {
   snapshot: DashboardSnapshot;
   onSnapshotUpdate: (s: DashboardSnapshot, msg: string) => void;
+  initialViewMode?: "list" | "calendar";
+  initialSelectedDate?: string | null;
+  onConsumedInitialView?: () => void;
 }) {
+  const [viewMode, setViewMode] = useState<"list" | "calendar">(initialViewMode);
+  const [calendarDate, setCalendarDate] = useState<string | null>(initialSelectedDate);
   const [filter, setFilter] = useState<"ALL" | "CONFIRMED" | "REVERSED">("ALL");
   const [reversingId, setReversingId] = useState<string | null>(null);
   const [confirmReverseId, setConfirmReverseId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialViewMode === "calendar" || initialSelectedDate) {
+      setViewMode("calendar");
+      if (initialSelectedDate) setCalendarDate(initialSelectedDate);
+      onConsumedInitialView?.();
+    }
+  }, [initialViewMode, initialSelectedDate, onConsumedInitialView]);
 
   const filtered = snapshot.purchases.filter((p) =>
     filter === "ALL" ? true : p.status === filter
@@ -54,21 +71,52 @@ export function PurchasesView({
           </p>
         </div>
 
-        <div className="inline-flex rounded-full bg-[var(--surface-track)] p-1">
-          {(["ALL", "CONFIRMED", "REVERSED"] as const).map((f) => (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-full bg-[var(--surface-track)] p-1" role="group" aria-label="View mode">
             <button
-              key={f}
               type="button"
-              onClick={() => setFilter(f)}
-              className={`rounded-full px-3.5 py-1.5 text-[12px] font-bold transition cursor-pointer ${
-                filter === f
-                  ? "bg-[var(--surface-solid)] shadow-sm"
+              onClick={() => setViewMode("list")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-bold transition cursor-pointer ${
+                viewMode === "list"
+                  ? "bg-[var(--surface-solid)] shadow-sm text-[var(--ink)]"
                   : "text-[var(--ink-muted)]"
               }`}
             >
-              {f === "ALL" ? "All" : f === "CONFIRMED" ? "Confirmed" : "Reversed"}
+              <List className="h-3.5 w-3.5" />
+              <span>List</span>
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => setViewMode("calendar")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-bold transition cursor-pointer ${
+                viewMode === "calendar"
+                  ? "bg-[var(--surface-solid)] shadow-sm text-[var(--ink)]"
+                  : "text-[var(--ink-muted)]"
+              }`}
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              <span>Calendar</span>
+            </button>
+          </div>
+
+          {viewMode === "list" && (
+            <div className="inline-flex rounded-full bg-[var(--surface-track)] p-1">
+              {(["ALL", "CONFIRMED", "REVERSED"] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setFilter(f)}
+                  className={`rounded-full px-3.5 py-1.5 text-[12px] font-bold transition cursor-pointer ${
+                    filter === f
+                      ? "bg-[var(--surface-solid)] shadow-sm"
+                      : "text-[var(--ink-muted)]"
+                  }`}
+                >
+                  {f === "ALL" ? "All" : f === "CONFIRMED" ? "Confirmed" : "Reversed"}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -103,7 +151,14 @@ export function PurchasesView({
         </div>
       </div>
 
-      {/* Purchase History List */}
+      {viewMode === "calendar" ? (
+        <LedgerCalendar
+          snapshot={snapshot}
+          initialSelectedDate={calendarDate}
+          onClearInitialDate={() => setCalendarDate(null)}
+        />
+      ) : (
+      /* Purchase History List */
       <div className="space-y-3">
         {filtered.map((p) => {
           const isReversed = p.status === "REVERSED";
@@ -206,6 +261,7 @@ export function PurchasesView({
           );
         })}
       </div>
+      )}
     </div>
   );
 }

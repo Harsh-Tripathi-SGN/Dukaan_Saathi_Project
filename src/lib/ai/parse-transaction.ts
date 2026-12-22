@@ -13,8 +13,24 @@ import { fallbackParseHinglish } from "./hinglish-fallback";
 import { sanitizeTransactionInput } from "./privacy";
 
 const GeminiParsedSchema = z.object({
-  intent: z.enum(["PURCHASE", "SUPPLIER_PAYMENT", "UNKNOWN"]),
+  intent: z.enum(["PURCHASE", "SUPPLIER_PAYMENT", "ADD_SUPPLIER", "UNKNOWN"]),
   supplierName: z.string().nullable().default(null),
+  newSupplierDraft: z
+    .object({
+      name: z.string().default(""),
+      contactPerson: z.string().nullable().default(null),
+      role: z.string().nullable().default(null),
+      phone: z.string().nullable().default(null),
+      whatsapp: z.string().nullable().default(null),
+      email: z.string().nullable().default(null),
+      city: z.string().nullable().default(null),
+      category: z.string().nullable().default(null),
+      kind: z.enum(["SUPPLIER", "WHOLESALER"]).default("SUPPLIER"),
+      openingDue: z.number().nullable().default(null),
+      paymentTerms: z.number().nullable().default(null),
+    })
+    .nullable()
+    .default(null),
   items: z
     .array(
       z.object({
@@ -35,8 +51,28 @@ const GeminiParsedSchema = z.object({
 const GEMINI_JSON_SCHEMA = {
   type: "object",
   properties: {
-    intent: { type: "string", enum: ["PURCHASE", "SUPPLIER_PAYMENT", "UNKNOWN"] },
+    intent: {
+      type: "string",
+      enum: ["PURCHASE", "SUPPLIER_PAYMENT", "ADD_SUPPLIER", "UNKNOWN"],
+    },
     supplierName: { type: "string", nullable: true },
+    newSupplierDraft: {
+      type: "object",
+      nullable: true,
+      properties: {
+        name: { type: "string" },
+        contactPerson: { type: "string", nullable: true },
+        role: { type: "string", nullable: true },
+        phone: { type: "string", nullable: true },
+        whatsapp: { type: "string", nullable: true },
+        email: { type: "string", nullable: true },
+        city: { type: "string", nullable: true },
+        category: { type: "string", nullable: true },
+        kind: { type: "string", enum: ["SUPPLIER", "WHOLESALER"] },
+        openingDue: { type: "number", nullable: true },
+        paymentTerms: { type: "number", nullable: true },
+      },
+    },
     items: {
       type: "array",
       items: {
@@ -62,6 +98,43 @@ const GEMINI_JSON_SCHEMA = {
   required: ["intent", "items", "uncertainQuestions"],
 };
 
+const PARSE_SYSTEM_INSTRUCTION =
+  "You interpret Indian small-business English, Hindi, and Hinglish statements into structured purchase, supplier payment, or ADD_SUPPLIER drafts. If the owner asks to add/save a new supplier/vendor/distributor/contact, return intent='ADD_SUPPLIER' with newSupplierDraft populated cleanly (never invent phone/email/amounts not stated). NEVER guess missing prices, quantities, or ambiguous products; leave missing numbers null and add a concise clarifying question in uncertainQuestions. Respond ONLY with a valid JSON object matching: { intent: 'PURCHASE'|'SUPPLIER_PAYMENT'|'ADD_SUPPLIER'|'UNKNOWN', supplierName: string|null, newSupplierDraft: { name, contactPerson, role, phone, whatsapp, email, city, category, kind: 'SUPPLIER'|'WHOLESALER', openingDue, paymentTerms }|null, items: [{ productName, quantity, unit, lineTotal }], totalAmount: number|null, paidAmount: number|null, dueDatePhrase: string|null, paymentMode: 'CASH'|'UPI'|'BANK'|null, uncertainQuestions: string[] }.";
+
+async function parseWithGroq(
+  prompt: string,
+  groqApiKey: string
+): Promise<z.infer<typeof GeminiParsedSchema>> {
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${groqApiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "llama-3.3-70b-versatile",
+      temperature: 0,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: PARSE_SYSTEM_INSTRUCTION },
+        { role: "user", content: prompt },
+      ],
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Groq parse failed (${res.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const content = data.choices?.[0]?.message?.content || "{}";
+  return GeminiParsedSchema.parse(JSON.parse(content));
+}
+
 export async function parseBusinessTransaction(params: {
   rawInput: string;
   suppliers: SupplierDTO[];
@@ -71,9 +144,71 @@ export async function parseBusinessTransaction(params: {
 }): Promise<ParsedTransactionDraft> {
   const sanitized = sanitizeTransactionInput(params.rawInput);
   const now = params.now ?? new Date();
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const groqKey = process.env.GROQ_API_KEY?.trim();
 
-  if (!apiKey || !apiKey.trim()) {
+  if (!apiKey && !groqKey) {
+    return fallbackParseHinglish({
+      rawInput: params.rawInput,
+      sanitizedInput: sanitized,
+      suppliers: params.suppliers,
+      products: params.products,
+      aliases: params.aliases,
+      now,
+    });
+  }
+
+  const aliasContext = params.aliases
+    .slice(0, 25)
+    .map((a) => `"${a.rawAlias}" => ${a.targetType}:${a.targetName}`)
+    .join("; ");
+  const supplierList = params.suppliers.map((s) => s.name).join(", ");
+  const productList = params.products
+    .slice(0, 40)
+    .map((p) => `${p.name} (${p.unit})`)
+    .join(", ");
+
+  const prompt = [
+    `Today (IST): ${now.toISOString().slice(0, 10)}`,
+    `Shop Adaptive Memory: ${aliasContext || "None yet"}`,
+    `Known Suppliers: ${supplierList || "None"}`,
+    `Known Products: ${productList || "None"}`,
+    `Shopkeeper input: "${sanitized}"`,
+  ].join("\n");
+
+  let parsed: z.infer<typeof GeminiParsedSchema> | null = null;
+
+  // 1. Primary: Gemini (gemini-3.5-flash-lite)
+  if (apiKey) {
+    try {
+      const ai = new GoogleGenAI({ apiKey });
+      const interaction = await ai.interactions.create({
+        model: "gemini-3.5-flash-lite",
+        store: false,
+        system_instruction: PARSE_SYSTEM_INSTRUCTION,
+        input: prompt,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: GEMINI_JSON_SCHEMA,
+        },
+      });
+      parsed = GeminiParsedSchema.parse(JSON.parse(interaction.output_text || "{}"));
+    } catch (err) {
+      console.warn("[parse] Gemini failed, trying Groq failover:", err);
+    }
+  }
+
+  // 2. Failover: Groq (llama-3.3-70b-versatile)
+  if (!parsed && groqKey) {
+    try {
+      parsed = await parseWithGroq(prompt, groqKey);
+    } catch (err) {
+      console.warn("[parse] Groq failed, falling back to local parser:", err);
+    }
+  }
+
+  if (!parsed) {
     return fallbackParseHinglish({
       rawInput: params.rawInput,
       sanitizedInput: sanitized,
@@ -85,41 +220,49 @@ export async function parseBusinessTransaction(params: {
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const aliasContext = params.aliases
-      .slice(0, 25)
-      .map((a) => `"${a.rawAlias}" => ${a.targetType}:${a.targetName}`)
-      .join("; ");
-    const supplierList = params.suppliers.map((s) => s.name).join(", ");
-    const productList = params.products
-      .slice(0, 40)
-      .map((p) => `${p.name} (${p.unit})`)
-      .join(", ");
 
-    const prompt = [
-      `Today (IST): ${now.toISOString().slice(0, 10)}`,
-      `Shop Adaptive Memory: ${aliasContext || "None yet"}`,
-      `Known Suppliers: ${supplierList || "None"}`,
-      `Known Products: ${productList || "None"}`,
-      `Shopkeeper input: "${sanitized}"`,
-    ].join("\n");
+    if (parsed.intent === "ADD_SUPPLIER") {
+      const sd = parsed.newSupplierDraft;
+      const name = (sd?.name || parsed.supplierName || "").trim();
+      const rawPhone = sd?.phone?.replace(/[^\d+]/g, "") || null;
+      const rawWa =
+        sd?.whatsapp?.replace(/\D/g, "") ||
+        (rawPhone ? rawPhone.replace(/\D/g, "") : null);
 
-    const interaction = await ai.interactions.create({
-      model: "gemini-3.5-flash-lite",
-      store: false,
-      system_instruction:
-        "You interpret Indian small-business English, Hindi, and Hinglish statements into structured purchase or supplier payment drafts. NEVER guess missing prices, quantities, or ambiguous products; leave missing numbers null and add a concise clarifying question in uncertainQuestions.",
-      input: prompt,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: GEMINI_JSON_SCHEMA,
-      },
-    });
-
-    const parsed = GeminiParsedSchema.parse(
-      JSON.parse(interaction.output_text || "{}")
-    );
+      return {
+        intent: "ADD_SUPPLIER",
+        rawInput: params.rawInput,
+        sanitizedInput: sanitized,
+        supplierRawText: name,
+        supplierId: null,
+        supplierName: name,
+        supplierNeedsDisambiguation: false,
+        supplierCandidates: [],
+        newSupplierDraft: {
+          name,
+          contactPerson: sd?.contactPerson ?? null,
+          role: sd?.role ?? "Owner",
+          phone: rawPhone,
+          whatsapp: rawWa,
+          email: sd?.email ?? null,
+          city: sd?.city ?? null,
+          category: sd?.category ?? "General",
+          kind: sd?.kind ?? "SUPPLIER",
+          openingDue: sd?.openingDue ?? null,
+          paymentTerms: sd?.paymentTerms ?? 15,
+        },
+        items: [],
+        totalAmount: null,
+        paidAmount: 0,
+        dueDateIso: null,
+        dueDateLabel: null,
+        paymentMode: "CASH",
+        confidence: name ? 0.95 : 0.72,
+        notes: null,
+        learnedMappingsUsed: [],
+        uncertainQuestions: parsed.uncertainQuestions,
+      };
+    }
 
     const learnedMappingsUsed: ParsedTransactionDraft["learnedMappingsUsed"] = [];
     const uncertainQuestions = [...parsed.uncertainQuestions];

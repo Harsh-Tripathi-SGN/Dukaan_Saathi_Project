@@ -1,3 +1,5 @@
+import { SupplierKind } from "./types";
+
 export interface SeedProduct {
   id: string;
   name: string;
@@ -11,8 +13,19 @@ export interface SeedProduct {
 export interface SeedSupplier {
   id: string;
   name: string;
+  contactPerson: string;
+  role: string;
+  email: string;
   phone: string;
   whatsapp: string;
+  city: string;
+  category: string;
+  kind: SupplierKind;
+  starred: boolean;
+  rating: number;
+  paymentTerms: number;
+  leadTimeDays: number;
+  onTimeRate: number;
   openingDue: number;
   totalPurchases: number;
   totalPaid: number;
@@ -52,19 +65,41 @@ export const SEED_SUPPLIERS: SeedSupplier[] = [
   {
     id: "sup_sharma",
     name: "Sharma Traders",
+    contactPerson: "Suresh Sharma",
+    role: "Owner & Dispatch",
+    email: "orders@sharmatraders.in",
     phone: "+919811023456",
     whatsapp: "919811023456",
+    city: "Delhi NCR",
+    category: "Noodles & Biscuits",
+    kind: "SUPPLIER",
+    starred: true,
+    rating: 5,
+    paymentTerms: 7,
+    leadTimeDays: 1,
+    onTimeRate: 0.96,
     openingDue: 4500,
     totalPurchases: 12500,
     totalPaid: 8000,
     currentDue: 4500,
-    daysUntilDue: 1, // Due tomorrow
+    daysUntilDue: 1,
   },
   {
     id: "sup_gupta",
     name: "Gupta Wholesale",
+    contactPerson: "Manoj Gupta",
+    role: "Wholesale Manager",
+    email: "manoj@guptawholesale.in",
     phone: "+919811234567",
     whatsapp: "919811234567",
+    city: "Ghaziabad",
+    category: "Staples & Oils",
+    kind: "WHOLESALER",
+    starred: false,
+    rating: 4,
+    paymentTerms: 15,
+    leadTimeDays: 2,
+    onTimeRate: 0.91,
     openingDue: 3200,
     totalPurchases: 8200,
     totalPaid: 5000,
@@ -74,8 +109,19 @@ export const SEED_SUPPLIERS: SeedSupplier[] = [
   {
     id: "sup_ramesh",
     name: "Ramesh Distributors",
+    contactPerson: "Ramesh Agarwal",
+    role: "Area Distributor",
+    email: "billing@rameshdist.in",
     phone: "+919811445678",
     whatsapp: "919811445678",
+    city: "Noida",
+    category: "Pulses & Spices",
+    kind: "WHOLESALER",
+    starred: true,
+    rating: 4,
+    paymentTerms: 30,
+    leadTimeDays: 3,
+    onTimeRate: 0.84,
     openingDue: 9900,
     totalPurchases: 19900,
     totalPaid: 10000,
@@ -85,8 +131,19 @@ export const SEED_SUPPLIERS: SeedSupplier[] = [
   {
     id: "sup_patel",
     name: "Patel Dairy & Beverages",
+    contactPerson: "Kiran Patel",
+    role: "Route Supervisor",
+    email: "dispatch@pateldairy.in",
     phone: "+919811656789",
     whatsapp: "919811656789",
+    city: "Faridabad",
+    category: "Dairy & Cold Drinks",
+    kind: "SUPPLIER",
+    starred: false,
+    rating: 5,
+    paymentTerms: 0,
+    leadTimeDays: 1,
+    onTimeRate: 0.98,
     openingDue: 0,
     totalPurchases: 6400,
     totalPaid: 6400,
@@ -137,5 +194,94 @@ export const SEED_ALIASES = [
     targetType: "PRODUCT" as const,
     targetId: "prod_sunflower_oil_1l",
     targetName: "Fortune Sunflower Oil 1L",
+  },
+];
+
+export interface SeedQuoteRequest {
+  id: string;
+  number: string;
+  title: string;
+  productId: string;
+  quantity: number;
+  dueDays: number;
+  status: "OPEN" | "AWARDED";
+  awardedSupplierId: string | null;
+  bids: Array<{
+    id: string;
+    supplierId: string;
+    unitPrice: number;
+    leadDays: number;
+    note: string;
+    substituteOf: string | null;
+  }>;
+}
+
+export const SEED_QUOTES: SeedQuoteRequest[] = [
+  {
+    id: "rfq_seed_1",
+    number: "RFQ-101",
+    title: "Fortune Sunflower Oil 1L — alternate mandi quotes",
+    productId: "prod_sunflower_oil_1l",
+    quantity: 60,
+    dueDays: 3,
+    status: "OPEN",
+    awardedSupplierId: null,
+    bids: [
+      {
+        id: "bid_seed_1a",
+        supplierId: "sup_gupta",
+        unitPrice: 126,
+        leadDays: 1,
+        note: "Direct carton drop tomorrow morning.",
+        substituteOf: null,
+      },
+      {
+        id: "bid_seed_1b",
+        supplierId: "sup_ramesh",
+        unitPrice: 121,
+        leadDays: 3,
+        note: "Emami Healthy & Tasty 1L pouch alternate in stock.",
+        substituteOf: "Emami Healthy & Tasty 1L",
+      },
+    ],
+  },
+  {
+    id: "rfq_seed_2",
+    number: "RFQ-102",
+    title: "Aashirvaad Atta 10kg — festival restock & substitute",
+    productId: "prod_atta_10kg",
+    quantity: 30,
+    dueDays: 5,
+    status: "OPEN",
+    awardedSupplierId: null,
+    bids: [
+      {
+        id: "bid_seed_2a",
+        supplierId: "sup_sharma",
+        unitPrice: 422,
+        leadDays: 1,
+        note: "Can send 15 bags today and 15 tomorrow.",
+        substituteOf: null,
+      },
+      {
+        id: "bid_seed_2b",
+        supplierId: "sup_gupta",
+        unitPrice: 398,
+        leadDays: 3,
+        note: "Fortune Chakki Fresh Atta 10kg equivalent pack.",
+        substituteOf: "Fortune Chakki Fresh 10kg",
+      },
+    ],
+  },
+  {
+    id: "rfq_seed_3",
+    number: "RFQ-103",
+    title: "Fresh Paneer 200g — morning cold-chain backup",
+    productId: "prod_paneer_200g",
+    quantity: 40,
+    dueDays: 2,
+    status: "OPEN",
+    awardedSupplierId: null,
+    bids: [],
   },
 ];

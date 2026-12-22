@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   ArrowUpRight,
+  CalendarDays,
   Check,
   Clock,
   IndianRupee,
@@ -17,6 +18,13 @@ import {
 } from "lucide-react";
 import { AlertDTO, DashboardSnapshot } from "@/lib/types";
 import { formatINR } from "@/lib/erp/calculations";
+import {
+  buildLedgerEvents,
+  groupEventsByDate,
+  LedgerDayEvent,
+  toLocalDateKey,
+} from "@/lib/ledger-calendar";
+import { MorningMemoryCard } from "./MorningMemoryCard";
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -33,6 +41,10 @@ export function HomeView({
   onQuickRestock,
   onQuickPaySupplier,
   onNavigateTab,
+  onOpenLedgerCalendar,
+  onSnapshotUpdate,
+  onToast,
+  onOpenMemory,
 }: {
   snapshot: DashboardSnapshot;
   onOpenSmartEntry: (prefillText?: string) => void;
@@ -41,26 +53,177 @@ export function HomeView({
   onQuickRestock: (productName: string) => void;
   onQuickPaySupplier: (supplierId: string) => void;
   onNavigateTab: (tab: "stock" | "suppliers" | "purchases") => void;
+  onOpenLedgerCalendar?: (dateKey?: string) => void;
+  onSnapshotUpdate?: (s: DashboardSnapshot) => void;
+  onToast?: (msg: string) => void;
+  onOpenMemory?: () => void;
 }) {
   const { business, metrics, alerts } = snapshot;
   const activeAlerts = alerts.filter((a) => a.status === "ACTIVE");
+  const [liveTimeLabel, setLiveTimeLabel] = useState<string>("");
+  const [now, setNow] = useState<Date>(() => new Date());
 
-  const todayFormatted = new Date().toLocaleDateString("en-IN", {
+  useEffect(() => {
+    const tick = () => {
+      const current = new Date();
+      setNow(current);
+      setLiveTimeLabel(
+        current.toLocaleTimeString("en-IN", {
+          hour: "numeric",
+          minute: "2-digit",
+          hour12: true,
+        })
+      );
+    };
+    tick();
+    const id = window.setInterval(tick, 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const todayFormatted = now.toLocaleDateString("en-IN", {
     weekday: "long",
     day: "numeric",
     month: "long",
   });
 
+  // Current calendar month bounds (1st to last day of this month)
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const currentDayOfMonth = now.getDate();
+  const todayPct =
+    daysInMonth > 1
+      ? Math.max(0, Math.min(100, ((currentDayOfMonth - 1) / (daysInMonth - 1)) * 100))
+      : 50;
+  const todayShortLabel = now.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+  });
+  const monthShortName = monthStart.toLocaleDateString("en-IN", { month: "short" });
+  const monthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-`;
+
+  const monthNodes = useMemo(() => {
+    const allEvents = buildLedgerEvents(snapshot, now);
+    const grouped = groupEventsByDate(allEvents);
+    const todayKey = toLocalDateKey(now);
+
+    const nodes: Array<{
+      dateKey: string;
+      day: number;
+      pct: number;
+      isFuture: boolean;
+      tone: LedgerDayEvent["tone"];
+      title: string;
+      summary: string;
+    }> = [];
+
+    for (const [dateKey, list] of grouped.entries()) {
+      if (!dateKey.startsWith(monthPrefix)) continue;
+      const dayNum = Number(dateKey.split("-")[2]);
+      if (!Number.isFinite(dayNum) || dayNum < 1 || dayNum > daysInMonth) continue;
+
+      const pct =
+        daysInMonth > 1 ? ((dayNum - 1) / (daysInMonth - 1)) * 100 : 50;
+      const isFuture = dateKey > todayKey;
+
+      // Pick highest-priority tone for the node dot
+      let tone: LedgerDayEvent["tone"] = "sky";
+      if (list.some((e) => e.kind === "DUE" && !e.isFuture)) tone = "coral";
+      else if (list.some((e) => e.kind === "DUE" && e.isFuture)) tone = "amber";
+      else if (list.some((e) => e.kind === "REVERSAL")) tone = "rose";
+      else if (list.some((e) => e.kind === "PAYMENT")) tone = "teal";
+      else if (list.some((e) => e.kind === "PURCHASE")) tone = "sky";
+      else tone = "iris";
+
+      const pTotal = list
+        .filter((e) => e.kind === "PURCHASE")
+        .reduce((s, e) => s + e.amount, 0);
+      const payTotal = list
+        .filter((e) => e.kind === "PAYMENT")
+        .reduce((s, e) => s + e.amount, 0);
+      const dueTotal = list
+        .filter((e) => e.kind === "DUE")
+        .reduce((s, e) => s + e.amount, 0);
+
+      const parts: string[] = [];
+      if (pTotal > 0) parts.push(`${formatINR(pTotal)} billed`);
+      if (payTotal > 0) parts.push(`${formatINR(payTotal)} paid`);
+      if (dueTotal > 0) parts.push(`${formatINR(dueTotal)} due`);
+      const revCount = list.filter((e) => e.kind === "REVERSAL").length;
+      if (revCount > 0) parts.push(`${revCount} reversed`);
+      const rfqCount = list.filter((e) => e.kind === "QUOTE").length;
+      if (rfqCount > 0) parts.push(`${rfqCount} quote${rfqCount === 1 ? "" : "s"}`);
+
+      nodes.push({
+        dateKey,
+        day: dayNum,
+        pct,
+        isFuture,
+        tone,
+        title: `${dayNum} ${monthShortName}`,
+        summary: parts.join(" · ") || `${list.length} ledger event${list.length === 1 ? "" : "s"}`,
+      });
+    }
+
+    return nodes.sort((a, b) => a.day - b.day);
+  }, [snapshot, now, monthPrefix, daysInMonth, monthShortName]);
+
+  // Axis ticks spanning 1st -> end of current month
+  const axisTicks = useMemo(() => {
+    const raw = [1, 5, 10, 15, 20, 25, daysInMonth];
+    const unique = Array.from(new Set(raw.filter((d) => d <= daysInMonth)));
+    return unique.map((d) => ({
+      day: d,
+      pct: daysInMonth > 1 ? ((d - 1) / (daysInMonth - 1)) * 100 : 50,
+      label: d === 1 || d === daysInMonth ? `${d} ${monthShortName}` : `${d}`,
+    }));
+  }, [daysInMonth, monthShortName]);
+
+  const paidRatioPct = useMemo(() => {
+    const total = metrics.totalPurchasesAllTime || 0;
+    if (total <= 0) return 100;
+    return Math.max(6, Math.min(100, Math.round((metrics.totalPaidAllTime / total) * 100)));
+  }, [metrics.totalPurchasesAllTime, metrics.totalPaidAllTime]);
+
+  const paymentDueAlertsCount = activeAlerts.filter((a) => a.type === "PAYMENT_DUE").length;
+
   return (
     <div className="space-y-5">
-      {/* Greeting & Quick Actions Hero Card (Cadra-inspired, Zero-ERP clutter) */}
+      {/* Top Row: Live Status / Time Pill (clicks open Ledger Calendar) */}
+      <div className="flex items-center justify-end">
+        <button
+          type="button"
+          onClick={() => onOpenLedgerCalendar?.()}
+          title="Open Ledger Calendar (Week · Month · Quarter)"
+          className="shift ml-auto"
+        >
+          <span className="shift__clock">
+            <i aria-hidden="true" />
+            <span>{liveTimeLabel || "--:--"}</span>
+          </span>
+          <span className="shift__txt">
+            <b>
+              {activeAlerts.length > 0
+                ? `${activeAlerts.length} item${activeAlerts.length === 1 ? "" : "s"} active`
+                : "Shop on track"}
+            </b>
+            <small>
+              {metrics.lowStockCount} low stock · {paymentDueAlertsCount} due soon
+            </small>
+          </span>
+          <span className="shift__meter" aria-hidden="true">
+            <i style={{ width: `${paidRatioPct}%` }} />
+          </span>
+        </button>
+      </div>
+
+      {/* Greeting & Quick Actions Hero Card (Exact Cadra Two-Corner Radial Gradient + Month Timeline) */}
       <motion.section
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        className="glass-card p-5 md:p-7"
+        className="ds-hero p-5 md:p-7"
       >
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#c8553d]">
               {todayFormatted}
@@ -68,10 +231,24 @@ export function HomeView({
             <h1 className="mt-1 text-[28px] font-bold tracking-tight md:text-[34px]">
               {getGreeting()}, {business.ownerName}.
             </h1>
-            <p className="mt-1 text-[14px] font-medium text-[var(--ink-muted)]">
-              {activeAlerts.length === 0
-                ? "Everything looks smooth today. Tap below to record a bill."
-                : `${metrics.lowStockCount} item${metrics.lowStockCount === 1 ? "" : "s"} running low · ${activeAlerts.filter((a) => a.type === "PAYMENT_DUE").length} supplier payment${activeAlerts.filter((a) => a.type === "PAYMENT_DUE").length === 1 ? "" : "s"} due soon.`}
+            <p className="mt-1 max-w-[600px] text-[14px] font-medium text-[var(--ink-muted)]">
+              {activeAlerts.length === 0 ? (
+                "Everything looks smooth today. Tap below to record a bill or view your ledger calendar."
+              ) : (
+                <>
+                  <b className="font-bold text-[var(--ink)]">{metrics.lowStockCount}</b> item
+                  {metrics.lowStockCount === 1 ? "" : "s"} running low ·{" "}
+                  <b className="font-bold text-[var(--ink)]">{paymentDueAlertsCount}</b> supplier
+                  payment{paymentDueAlertsCount === 1 ? "" : "s"} due soon ·{" "}
+                  <button
+                    type="button"
+                    onClick={() => onOpenLedgerCalendar?.()}
+                    className="font-bold text-[#c8553d] underline-offset-2 hover:underline cursor-pointer"
+                  >
+                    Open ledger calendar
+                  </button>
+                </>
+              )}
             </p>
           </div>
 
@@ -80,7 +257,7 @@ export function HomeView({
               type="button"
               whileTap={{ scale: 0.96 }}
               onClick={() => onOpenSmartEntry()}
-              className="inline-flex min-h-[48px] items-center gap-2.5 rounded-full bg-[var(--hero-obsidian)] px-5 py-3 text-[15px] font-semibold text-[var(--hero-obsidian-ink)] shadow-md transition hover:opacity-90 cursor-pointer"
+              className="inline-flex min-h-[46px] items-center gap-2 rounded-full bg-[var(--hero-obsidian)] px-5 py-2.5 text-[14px] font-semibold text-[var(--hero-obsidian-ink)] shadow-md transition hover:opacity-90 cursor-pointer"
             >
               <Mic className="h-4 w-4" />
               <span>+ Add Purchase</span>
@@ -90,11 +267,70 @@ export function HomeView({
               type="button"
               whileTap={{ scale: 0.96 }}
               onClick={() => onOpenPayment()}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-5 py-3 text-[15px] font-semibold transition hover:bg-[var(--surface-track)] cursor-pointer"
+              className="inline-flex min-h-[46px] items-center gap-2 rounded-full border border-[var(--sp-line-2)] bg-[var(--surface-solid)] px-5 py-2.5 text-[14px] font-semibold transition hover:bg-[var(--surface-track)] cursor-pointer"
             >
               <IndianRupee className="h-4 w-4" />
-              <span>Record Supplier Payment</span>
+              <span>Record Payment</span>
             </motion.button>
+
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={() => onOpenLedgerCalendar?.()}
+              className="inline-flex min-h-[46px] items-center gap-1.5 rounded-full border border-[var(--sp-line-2)] bg-[var(--surface-solid)] px-4 py-2.5 text-[14px] font-semibold transition hover:bg-[var(--surface-track)] cursor-pointer"
+            >
+              <CalendarDays className="h-4 w-4" />
+              <span className="hidden sm:inline">Calendar</span>
+            </motion.button>
+          </div>
+        </div>
+
+        {/* Current Calendar Month Activity Timeline (1st -> end of month) */}
+        <div
+          className="day mt-6"
+          aria-label={`Activity timeline for ${monthStart.toLocaleDateString("en-IN", {
+            month: "long",
+            year: "numeric",
+          })}`}
+        >
+          <svg
+            className="day__track"
+            viewBox="0 0 100 10"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path className="day__line" d="M0,5 H100" />
+            <path className="day__done" d={`M0,5 H${todayPct.toFixed(2)}`} />
+          </svg>
+
+          {monthNodes.map((node) => (
+            <button
+              key={node.dateKey}
+              type="button"
+              onClick={() => onOpenLedgerCalendar?.(node.dateKey)}
+              className={`day__m day__m--${node.tone}${node.isFuture ? " is-future" : ""}`}
+              style={{ left: `${node.pct.toFixed(2)}%` }}
+              aria-label={`${node.title}: ${node.summary}`}
+            >
+              <i />
+              <span className="day__tip">
+                <b>{node.title}</b>
+                {node.summary}
+              </span>
+            </button>
+          ))}
+
+          {/* Red/coral vertical line + badge for TODAY's date */}
+          <span className="day__now" style={{ left: `${todayPct.toFixed(2)}%` }}>
+            <b>{todayShortLabel}</b>
+          </span>
+
+          <div className="day__hours" aria-hidden="true">
+            {axisTicks.map((t) => (
+              <span key={t.day} style={{ left: `${t.pct.toFixed(2)}%` }}>
+                {t.label}
+              </span>
+            ))}
           </div>
         </div>
 
@@ -104,7 +340,7 @@ export function HomeView({
           onClick={() =>
             onOpenSmartEntry("Gupta se 10 packet coffee aaye. Total 2000. 500 de diye. Baaki Monday.")
           }
-          className="mt-4 flex w-full items-center justify-between gap-3 rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-track)] px-4 py-3 text-left transition hover:opacity-85 cursor-pointer"
+          className="mt-4 flex w-full items-center justify-between gap-3 rounded-2xl border border-dashed border-[var(--sp-line-2)] bg-[var(--surface-solid)]/65 px-4 py-3 text-left transition hover:opacity-90 cursor-pointer"
         >
           <div className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--ink-muted)]">
             <Sparkles className="h-4 w-4 shrink-0 text-[var(--ink)]" />
@@ -212,6 +448,14 @@ export function HomeView({
           </div>
         </motion.button>
       </section>
+
+      {/* Morning Shop Adaptive Memory Check-in */}
+      <MorningMemoryCard
+        snapshot={snapshot}
+        onSnapshotUpdate={onSnapshotUpdate}
+        onToast={onToast}
+        onOpenMemoryModal={onOpenMemory}
+      />
 
       {/* Needs Attention Proactive Feed */}
       <section className="glass-card p-5 md:p-6">
@@ -365,11 +609,12 @@ function AttentionRow({
               setConfirmDismiss(true);
             }
           }}
+          aria-label={confirmDismiss ? "Confirm dismiss alert" : "Dismiss alert"}
           title={confirmDismiss ? "Confirm dismiss" : "Ignore"}
-          className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full text-[12px] font-semibold transition-colors active:scale-95 cursor-pointer ${
+          className={`inline-flex h-11 shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full text-[12px] font-semibold transition-colors active:scale-95 sm:h-8 cursor-pointer ${
             confirmDismiss
               ? "bg-[#c8553d] px-3 text-white"
-              : "w-8 bg-[var(--surface-track)] text-[var(--ink-muted)]"
+              : "w-11 sm:w-8 bg-[var(--surface-track)] text-[var(--ink-muted)]"
           }`}
         >
           <X className="h-3.5 w-3.5 shrink-0" />

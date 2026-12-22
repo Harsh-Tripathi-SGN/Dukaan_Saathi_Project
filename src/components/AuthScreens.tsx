@@ -11,7 +11,6 @@ import {
   Loader2,
   Mail,
   ShieldCheck,
-  Store,
 } from "lucide-react";
 import { signInWithPassword, signUpWithPassword } from "@/lib/auth/client";
 
@@ -28,15 +27,13 @@ function AuthMesh() {
 function AuthBrand({ inverse = false }: { inverse?: boolean }) {
   return (
     <Link href="/" className="inline-flex items-center gap-2.5 group">
-      <span
-        className={`flex h-10 w-10 items-center justify-center rounded-2xl shadow-sm transition-transform group-active:scale-95 ${
-          inverse
-            ? "bg-[#c7dbf7] text-[#0f2942]"
-            : "bg-[var(--hero-obsidian)] text-[var(--hero-obsidian-ink)]"
-        }`}
-      >
-        <Store className="h-5 w-5" />
-      </span>
+      <img
+        src="/brand/mascot.png"
+        alt="Dukaan Saathi"
+        width={40}
+        height={40}
+        className="h-10 w-10 shrink-0 object-contain drop-shadow-sm transition-transform group-active:scale-95"
+      />
       <span className="leading-tight text-left">
         <b className="block text-[16px] font-bold tracking-tight">Dukaan Saathi</b>
         <small
@@ -44,7 +41,7 @@ function AuthBrand({ inverse = false }: { inverse?: boolean }) {
             inverse ? "opacity-60" : "text-[var(--ink-muted)]"
           }`}
         >
-          Simple OS for small shops
+          Your shop. Simply managed.
         </small>
       </span>
     </Link>
@@ -69,7 +66,7 @@ function Field({
 }
 
 const inputClass =
-  "w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-track)] px-4 py-3 text-[15px] font-semibold outline-none transition focus:border-[var(--ink)]";
+  "w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-track)] px-4 py-3 text-[16px] sm:text-[15px] font-semibold outline-none transition focus:border-[var(--ink)]";
 
 function PasswordField({
   value,
@@ -97,7 +94,7 @@ function PasswordField({
         type="button"
         onClick={() => setVisible((v) => !v)}
         aria-label={visible ? "Hide password" : "Show password"}
-        className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--surface-solid)] cursor-pointer"
+        className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--surface-solid)] sm:right-3 sm:h-8 sm:w-8 cursor-pointer"
       >
         {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
       </button>
@@ -115,18 +112,20 @@ function AuthHero({ mode }: { mode: "login" | "signup" }) {
         </p>
         <h1 className="mt-3 text-[36px] font-bold leading-[1.1] tracking-tight">
           {mode === "login"
-            ? "Pick up where the dukaan left off."
-            : "Tell us what happened once. We take care of the rest."}
+            ? "Pick up where you left off."
+            : "A better way to manage your dukaan."}
         </h1>
         <p className="mt-4 text-[15px] font-medium leading-relaxed opacity-75">
-          Voice and text purchases, stock, supplier khata, and due reminders — without ERP clutter.
+          {mode === "login"
+            ? "Your shop, purchases and stock — right where you left them."
+            : "From daily purchases to supplier khata, keep your shop organised without the paperwork."}
         </p>
         <div className="mt-8 grid grid-cols-2 gap-3">
           {[
-            { label: "Stock alerts", value: "Before you run out" },
-            { label: "Supplier dues", value: "Khata, kept simple" },
-            { label: "Voice bills", value: "Hindi or Hinglish" },
-            { label: "Shop memory", value: "Nicknames, learned" },
+            { label: "Purchase Tracking", value: "Every purchase, recorded." },
+            { label: "Live Inventory", value: "Know your stock." },
+            { label: "Supplier Ledger", value: "Every due, accounted for." },
+            { label: "Smart Reminders", value: "Never miss a due or reorder." },
           ].map((item) => (
             <div
               key={item.label}
@@ -140,9 +139,12 @@ function AuthHero({ mode }: { mode: "login" | "signup" }) {
           ))}
         </div>
       </div>
-      <p className="text-[12px] font-medium opacity-50">
-        Isolated to your shop. Never mixed with another dukaan.
-      </p>
+      <div className="flex items-center gap-2 text-[12px] font-medium">
+        <ShieldCheck className="h-4 w-4 shrink-0 text-[#58b985]" />
+        <span className="opacity-65">
+          Your shop&apos;s data stays yours. Never mixed with another dukaan.
+        </span>
+      </div>
     </aside>
   );
 }
@@ -205,11 +207,11 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
   };
 
   return (
-    <div className="relative min-h-screen md:grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+    <div className="relative min-h-dvh md:grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
       <AuthMesh />
       <AuthHero mode="login" />
 
-      <main className="relative z-10 flex min-h-screen flex-col justify-center px-4 py-10 md:px-12">
+      <main className="relative z-10 flex min-h-dvh flex-col justify-center pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))] md:px-12">
         <div className="mx-auto w-full max-w-md">
           <div className="mb-6 md:hidden">
             <AuthBrand />
@@ -222,7 +224,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
             Good to see you again.
           </h2>
           <p className="mt-1 text-[14px] font-medium text-[var(--ink-muted)]">
-            Log in to continue stock, bills, and supplier dues.
+            Welcome back! Your dukaan is right where you left it.
           </p>
 
           <motion.form
@@ -335,11 +337,11 @@ export function SignupScreen() {
   };
 
   return (
-    <div className="relative min-h-screen md:grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+    <div className="relative min-h-dvh md:grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
       <AuthMesh />
       <AuthHero mode="signup" />
 
-      <main className="relative z-10 flex min-h-screen flex-col justify-center px-4 py-10 md:px-12">
+      <main className="relative z-10 flex min-h-dvh flex-col justify-center pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))] md:px-12">
         <div className="mx-auto w-full max-w-md">
           <div className="mb-6 md:hidden">
             <AuthBrand />
@@ -356,7 +358,7 @@ export function SignupScreen() {
                 Set up Dukaan Saathi.
               </h2>
               <p className="mt-1 text-[14px] font-medium text-[var(--ink-muted)]">
-                One shop. One owner. Isolated memory from day one.
+                Just a few details, and your dukaan is ready!
               </p>
 
               <motion.form
@@ -366,7 +368,7 @@ export function SignupScreen() {
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="glass-card mt-6 space-y-4 p-5 md:p-7"
               >
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
                   <Field label="Owner Name">
                     <input
                       value={ownerName}

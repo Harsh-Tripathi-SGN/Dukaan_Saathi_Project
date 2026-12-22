@@ -2,10 +2,15 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { sanitizeTransactionInput } from "@/lib/ai/privacy";
 import { fallbackParseHinglish } from "@/lib/ai/hinglish-fallback";
 import {
+  addQuoteBid,
+  awardQuoteBid,
   confirmPurchase,
+  createQuoteRequest,
+  createShopAlias,
   getDashboardSnapshot,
   recordSupplierPayment,
   reversePurchase,
+  upsertSupplier,
 } from "@/lib/erp/transactions";
 import { resetDemoStore } from "@/lib/store/demo-store";
 
@@ -158,5 +163,90 @@ describe("Dukaan Saathi Core ERP & Adaptive Memory", () => {
     expect(cleaned).not.toContain("9012");
     expect(cleaned).toContain("[REDACTED]");
     expect(cleaned).toContain("[REDACTED_ID]");
+  });
+
+  it("creates, updates, stars, and rates suppliers", () => {
+    const { supplier, snapshot: afterCreate } = upsertSupplier({
+      businessId: "biz_demo_kirana",
+      name: "Tripathi Wholesalers",
+      phone: "9876543210",
+      city: "Kanpur",
+      category: "Beverages",
+      kind: "WHOLESALER",
+      openingDue: 1200,
+    });
+    expect(supplier.name).toBe("Tripathi Wholesalers");
+    expect(supplier.whatsapp).toBe("9876543210");
+    expect(supplier.currentDue).toBe(1200);
+    expect(afterCreate.suppliers.some((s) => s.id === supplier.id)).toBe(true);
+
+    const { supplier: updated } = upsertSupplier({
+      businessId: "biz_demo_kirana",
+      supplierId: supplier.id,
+      starred: true,
+      rating: 5,
+    });
+    expect(updated.starred).toBe(true);
+    expect(updated.rating).toBe(5);
+  });
+
+  it("supports creating quote requests, adding substitute bids, awarding, and undoing", () => {
+    const { quote } = createQuoteRequest({
+      businessId: "biz_demo_kirana",
+      title: "Tata Salt restock",
+      productId: "prod_tata_salt_1kg",
+      quantity: 50,
+      dueDays: 4,
+    });
+    expect(quote.status).toBe("OPEN");
+
+    const afterBid = addQuoteBid({
+      businessId: "biz_demo_kirana",
+      quoteId: quote.id,
+      supplierId: "sup_gupta",
+      unitPrice: 21,
+      leadDays: 2,
+      substituteOf: "Aashirvaad Salt 1kg",
+      note: "Alternate pack ready",
+    });
+    const updatedQuote = afterBid.quoteRequests.find((q) => q.id === quote.id)!;
+    expect(updatedQuote.bids.length).toBe(1);
+    expect(updatedQuote.bids[0].substituteOf).toBe("Aashirvaad Salt 1kg");
+
+    const afterAward = awardQuoteBid({
+      businessId: "biz_demo_kirana",
+      quoteId: quote.id,
+      supplierId: "sup_gupta",
+    });
+    expect(afterAward.quoteRequests.find((q) => q.id === quote.id)?.status).toBe("AWARDED");
+
+    const afterUndo = awardQuoteBid({
+      businessId: "biz_demo_kirana",
+      quoteId: quote.id,
+      supplierId: null,
+    });
+    expect(afterUndo.quoteRequests.find((q) => q.id === quote.id)?.status).toBe("OPEN");
+  });
+
+  it("saves manual shop adaptive memory aliases and parses ADD_SUPPLIER voice intents", () => {
+    const afterAlias = createShopAlias({
+      businessId: "biz_demo_kirana",
+      rawAlias: "Cheeni",
+      targetType: "PRODUCT",
+      targetId: "prod_sugar_1kg",
+    });
+    expect(afterAlias.aliases.some((a) => a.rawAlias === "Cheeni")).toBe(true);
+
+    const input = "Add supplier Tripathi Ji phone 9876543210 city Kanpur";
+    const parsed = fallbackParseHinglish({
+      rawInput: input,
+      sanitizedInput: input,
+      suppliers: afterAlias.suppliers,
+      products: afterAlias.products,
+      aliases: afterAlias.aliases,
+    });
+    expect(parsed.intent).toBe("ADD_SUPPLIER");
+    expect(parsed.newSupplierDraft?.name).toContain("Tripathi");
+    expect(parsed.newSupplierDraft?.phone).toContain("9876543210");
   });
 });

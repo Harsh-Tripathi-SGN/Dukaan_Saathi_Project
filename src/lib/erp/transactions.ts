@@ -1,5 +1,6 @@
 import {
   AlertDTO,
+  AliasTargetType,
   DashboardSnapshot,
   InputSourceType,
   InventoryMovementDTO,
@@ -7,7 +8,9 @@ import {
   ProductDTO,
   PurchaseDTO,
   PurchaseItemDTO,
+  QuoteRequestDTO,
   SupplierDTO,
+  SupplierKind,
   SupplierPaymentDTO,
 } from "../types";
 import { DemoStoreState, readDemoStore, writeDemoStore } from "../store/demo-store";
@@ -89,6 +92,9 @@ export function getDashboardSnapshot(requestedBusinessId?: string): DashboardSna
   const pilotEvents = state.pilotEvents
     .filter((e) => e.businessId === business.id)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const quoteRequests = (state.quoteRequests || [])
+    .filter((q) => q.businessId === business.id)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   const confirmedPurchases = purchases.filter((p) => p.status === "CONFIRMED");
   const purchasesToday = roundMoney(
@@ -141,6 +147,7 @@ export function getDashboardSnapshot(requestedBusinessId?: string): DashboardSna
     alerts,
     aliases,
     pilotEvents,
+    quoteRequests,
   };
 }
 
@@ -211,18 +218,31 @@ export function confirmPurchase(input: ConfirmPurchaseInput): {
       );
 
   if (!supplier) {
+    const cleanPhone = input.supplierPhone?.trim() || null;
     supplier = {
       id: uid("sup"),
       businessId,
       name: input.supplierName.trim(),
-      phone: input.supplierPhone?.trim() || null,
-      whatsapp: input.supplierPhone?.replace(/\D/g, "") || null,
+      contactPerson: null,
+      role: "Owner",
+      email: null,
+      phone: cleanPhone,
+      whatsapp: cleanPhone ? cleanPhone.replace(/\D/g, "") : null,
+      city: null,
+      category: "General",
+      kind: "SUPPLIER",
+      starred: false,
+      rating: 4,
+      paymentTerms: 15,
+      leadTimeDays: 2,
+      onTimeRate: 0.95,
       openingDue: 0,
       totalPurchases: 0,
       totalPaid: 0,
       currentDue: 0,
       nextDueDate: null,
       isActive: true,
+      createdAt: nowIso,
     };
     state.suppliers.push(supplier);
   }
@@ -753,18 +773,31 @@ export function onboardShop(input: {
       existing.openingDue = due;
       existing.currentDue = roundMoney(existing.currentDue + due);
     } else {
+      const cleanPhone = sup.phone?.trim() || null;
       state.suppliers.push({
         id: uid("sup"),
         businessId: bizId,
         name: sup.name.trim(),
-        phone: sup.phone?.trim() || null,
-        whatsapp: sup.phone?.replace(/\D/g, "") || null,
+        contactPerson: null,
+        role: "Owner",
+        email: null,
+        phone: cleanPhone,
+        whatsapp: cleanPhone ? cleanPhone.replace(/\D/g, "") : null,
+        city: null,
+        category: "General",
+        kind: "SUPPLIER",
+        starred: false,
+        rating: 4,
+        paymentTerms: 15,
+        leadTimeDays: 2,
+        onTimeRate: 0.95,
         openingDue: due,
         totalPurchases: due,
         totalPaid: 0,
         currentDue: due,
         nextDueDate: due > 0 ? new Date(now.getTime() + 2 * 86400000).toISOString() : null,
         isActive: true,
+        createdAt: nowIso,
       });
     }
   }
@@ -819,6 +852,270 @@ export function deleteShopAlias(aliasId: string, businessId?: string): Dashboard
   state.aliases = state.aliases.filter(
     (a) => !(a.id === aliasId && a.businessId === bizId)
   );
+  writeDemoStore(state);
+  return getDashboardSnapshot(bizId);
+}
+
+export function createShopAlias(input: {
+  businessId?: string;
+  rawAlias: string;
+  targetType: AliasTargetType;
+  targetId: string;
+}): DashboardSnapshot {
+  const state = readDemoStore();
+  const bizId = input.businessId || state.activeBusinessId;
+  const nowIso = new Date().toISOString();
+  const cleanAlias = input.rawAlias.trim();
+  if (!cleanAlias) throw new Error("Spoken phrase / nickname is required.");
+
+  let targetName = "";
+  if (input.targetType === "SUPPLIER") {
+    const sup = state.suppliers.find((s) => s.id === input.targetId && s.businessId === bizId);
+    if (!sup) throw new Error("Selected supplier not found.");
+    targetName = sup.name;
+  } else {
+    const prod = state.products.find((p) => p.id === input.targetId && p.businessId === bizId);
+    if (!prod) throw new Error("Selected product not found.");
+    targetName = prod.name;
+  }
+
+  state.aliases = upsertAliasInMemory(state.aliases, {
+    businessId: bizId,
+    rawAlias: cleanAlias,
+    targetType: input.targetType,
+    targetId: input.targetId,
+    targetName,
+    nowIso,
+  });
+
+  writeDemoStore(state);
+  return getDashboardSnapshot(bizId);
+}
+
+export interface UpsertSupplierInput {
+  businessId?: string;
+  supplierId?: string;
+  name?: string;
+  contactPerson?: string | null;
+  role?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  whatsapp?: string | null;
+  city?: string | null;
+  category?: string;
+  kind?: SupplierKind;
+  starred?: boolean;
+  rating?: number;
+  paymentTerms?: number;
+  leadTimeDays?: number;
+  openingDue?: number;
+}
+
+export function upsertSupplier(input: UpsertSupplierInput): {
+  supplier: SupplierDTO;
+  snapshot: DashboardSnapshot;
+} {
+  const state = readDemoStore();
+  const bizId = input.businessId || state.activeBusinessId;
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  if (input.supplierId) {
+    const existing = state.suppliers.find(
+      (s) => s.id === input.supplierId && s.businessId === bizId
+    );
+    if (!existing) throw new Error("Supplier not found.");
+
+    if (input.name !== undefined && input.name.trim()) {
+      existing.name = input.name.trim();
+    }
+    if (input.contactPerson !== undefined) existing.contactPerson = input.contactPerson?.trim() || null;
+    if (input.role !== undefined) existing.role = input.role?.trim() || null;
+    if (input.email !== undefined) existing.email = input.email?.trim() || null;
+    if (input.phone !== undefined) existing.phone = input.phone?.trim() || null;
+    if (input.whatsapp !== undefined) {
+      const cleanedWa = input.whatsapp?.replace(/[^\d]/g, "") || null;
+      existing.whatsapp = cleanedWa;
+    } else if (input.phone !== undefined && !existing.whatsapp && input.phone) {
+      existing.whatsapp = input.phone.replace(/[^\d]/g, "") || null;
+    }
+    if (input.city !== undefined) existing.city = input.city?.trim() || null;
+    if (input.category !== undefined) existing.category = input.category.trim() || "General";
+    if (input.kind !== undefined) existing.kind = input.kind;
+    if (input.starred !== undefined) existing.starred = input.starred;
+    if (input.rating !== undefined) existing.rating = Math.min(5, Math.max(1, Math.round(input.rating)));
+    if (input.paymentTerms !== undefined) existing.paymentTerms = Math.max(0, Math.round(input.paymentTerms));
+    if (input.leadTimeDays !== undefined) existing.leadTimeDays = Math.max(1, Math.round(input.leadTimeDays));
+
+    writeDemoStore(state);
+    return { supplier: existing, snapshot: getDashboardSnapshot(bizId) };
+  }
+
+  const name = input.name?.trim();
+  if (!name) throw new Error("Supplier name is required.");
+  const duplicate = state.suppliers.find(
+    (s) => s.businessId === bizId && s.name.toLowerCase() === name.toLowerCase()
+  );
+  if (duplicate) throw new Error(`${name} is already in your suppliers.`);
+
+  const due = roundMoney(Math.max(0, input.openingDue ?? 0));
+  const cleanPhone = input.phone?.trim() || null;
+  const cleanWa =
+    input.whatsapp?.replace(/[^\d]/g, "") ||
+    (cleanPhone ? cleanPhone.replace(/[^\d]/g, "") : null);
+
+  const created: SupplierDTO = {
+    id: uid("sup"),
+    businessId: bizId,
+    name,
+    contactPerson: input.contactPerson?.trim() || null,
+    role: input.role?.trim() || "Owner",
+    email: input.email?.trim() || null,
+    phone: cleanPhone,
+    whatsapp: cleanWa,
+    city: input.city?.trim() || null,
+    category: input.category?.trim() || "General",
+    kind: input.kind || "SUPPLIER",
+    starred: Boolean(input.starred),
+    rating: Math.min(5, Math.max(1, Math.round(input.rating ?? 4))),
+    paymentTerms: Math.max(0, Math.round(input.paymentTerms ?? 15)),
+    leadTimeDays: Math.max(1, Math.round(input.leadTimeDays ?? 2)),
+    onTimeRate: 0.95,
+    openingDue: due,
+    totalPurchases: due,
+    totalPaid: 0,
+    currentDue: due,
+    nextDueDate: due > 0 ? new Date(now.getTime() + 2 * 86400000).toISOString() : null,
+    isActive: true,
+    createdAt: nowIso,
+  };
+
+  state.suppliers.push(created);
+  refreshBusinessAlerts(state, bizId, now);
+  writeDemoStore(state);
+  return { supplier: created, snapshot: getDashboardSnapshot(bizId) };
+}
+
+export function createQuoteRequest(input: {
+  businessId?: string;
+  title: string;
+  productId: string;
+  quantity: number;
+  dueDays: number;
+}): { quote: QuoteRequestDTO; snapshot: DashboardSnapshot } {
+  const state = readDemoStore();
+  const bizId = input.businessId || state.activeBusinessId;
+  const nowIso = new Date().toISOString();
+
+  const prod = state.products.find((p) => p.id === input.productId && p.businessId === bizId);
+  if (!prod) throw new Error("Product not found.");
+  if (!input.title.trim()) throw new Error("Request title is required.");
+  if (!Number.isFinite(input.quantity) || input.quantity <= 0) {
+    throw new Error("Quantity must be greater than zero.");
+  }
+
+  const maxNum = (state.quoteRequests || [])
+    .filter((q) => q.businessId === bizId)
+    .reduce((max, q) => {
+      const n = parseInt(q.number.replace(/\D/g, ""), 10);
+      return Number.isFinite(n) && n > max ? n : max;
+    }, 100);
+
+  const created: QuoteRequestDTO = {
+    id: uid("rfq"),
+    businessId: bizId,
+    number: `RFQ-${maxNum + 1}`,
+    title: input.title.trim(),
+    productId: prod.id,
+    productName: prod.name,
+    productUnit: prod.unit,
+    currentUnitCost: prod.defaultBuyPrice,
+    quantity: roundQty(input.quantity),
+    dueDays: Math.max(1, Math.round(input.dueDays || 5)),
+    status: "OPEN",
+    awardedSupplierId: null,
+    createdAt: nowIso,
+    bids: [],
+  };
+
+  state.quoteRequests = [created, ...(state.quoteRequests || [])];
+  writeDemoStore(state);
+  return { quote: created, snapshot: getDashboardSnapshot(bizId) };
+}
+
+export function addQuoteBid(input: {
+  businessId?: string;
+  quoteId: string;
+  supplierId: string;
+  unitPrice: number;
+  leadDays: number;
+  note?: string | null;
+  substituteOf?: string | null;
+}): DashboardSnapshot {
+  const state = readDemoStore();
+  const bizId = input.businessId || state.activeBusinessId;
+  const nowIso = new Date().toISOString();
+
+  const quote = (state.quoteRequests || []).find(
+    (q) => q.id === input.quoteId && q.businessId === bizId
+  );
+  if (!quote) throw new Error("Quote request not found.");
+
+  const sup = state.suppliers.find((s) => s.id === input.supplierId && s.businessId === bizId);
+  if (!sup) throw new Error("Supplier not found.");
+
+  if (!Number.isFinite(input.unitPrice) || input.unitPrice <= 0) {
+    throw new Error("Quoted unit price must be above zero.");
+  }
+
+  const cleanPrice = roundMoney(input.unitPrice);
+  const cleanLead = Math.max(1, Math.round(input.leadDays || 1));
+  const existing = quote.bids.find((b) => b.supplierId === sup.id);
+
+  if (existing) {
+    existing.unitPrice = cleanPrice;
+    existing.leadDays = cleanLead;
+    existing.note = input.note?.trim() || existing.note;
+    existing.substituteOf = input.substituteOf?.trim() || null;
+  } else {
+    quote.bids.push({
+      id: uid("bid"),
+      quoteId: quote.id,
+      supplierId: sup.id,
+      supplierName: sup.name,
+      unitPrice: cleanPrice,
+      leadDays: cleanLead,
+      note: input.note?.trim() || "Quoted directly.",
+      substituteOf: input.substituteOf?.trim() || null,
+      createdAt: nowIso,
+    });
+  }
+
+  writeDemoStore(state);
+  return getDashboardSnapshot(bizId);
+}
+
+export function awardQuoteBid(input: {
+  businessId?: string;
+  quoteId: string;
+  supplierId: string | null;
+}): DashboardSnapshot {
+  const state = readDemoStore();
+  const bizId = input.businessId || state.activeBusinessId;
+
+  const quote = (state.quoteRequests || []).find(
+    (q) => q.id === input.quoteId && q.businessId === bizId
+  );
+  if (!quote) throw new Error("Quote request not found.");
+
+  if (input.supplierId) {
+    quote.status = "AWARDED";
+    quote.awardedSupplierId = input.supplierId;
+  } else {
+    quote.status = "OPEN";
+    quote.awardedSupplierId = null;
+  }
+
   writeDemoStore(state);
   return getDashboardSnapshot(bizId);
 }

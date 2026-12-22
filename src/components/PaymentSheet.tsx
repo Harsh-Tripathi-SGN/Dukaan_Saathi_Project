@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, Check, Loader2, X } from "lucide-react";
 import { DashboardSnapshot, PaymentMode } from "@/lib/types";
@@ -93,16 +94,16 @@ export function PaymentSheet({
     }
   };
 
-  return (
+  const modalNode = (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+        <div className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center sm:p-4">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 bg-black/45 backdrop-blur-sm"
+            className="fixed inset-0 bg-[#0e1a1c]/35 backdrop-blur-[6px]"
           />
 
           <motion.form
@@ -111,9 +112,9 @@ export function PaymentSheet({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 36, scale: 0.98 }}
             transition={{ type: "spring", stiffness: 380, damping: 32 }}
-            className="glass-card relative z-10 w-full max-w-md rounded-b-none rounded-t-[28px] bg-[var(--surface-solid)] p-5 shadow-2xl sm:rounded-[28px] sm:p-6"
+            className="glass-card relative z-10 max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-b-none rounded-t-[28px] bg-[var(--surface-solid)] p-5 pb-[max(20px,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[28px] sm:p-6"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-[20px] font-bold tracking-tight">
                   Record Supplier Payment
@@ -125,7 +126,8 @@ export function PaymentSheet({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-track)] cursor-pointer"
+                aria-label="Close payment sheet"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-track)] sm:h-9 sm:w-9 cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -255,4 +257,7 @@ export function PaymentSheet({
       )}
     </AnimatePresence>
   );
+
+  if (typeof document === "undefined") return modalNode;
+  return createPortal(modalNode, document.body);
 }

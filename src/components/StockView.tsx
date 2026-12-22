@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { ArrowDownLeft, ArrowUpRight, Edit3, Package, Plus, Search } from "lucide-react";
 import { DashboardSnapshot, ProductDTO } from "@/lib/types";
@@ -301,11 +302,13 @@ export function StockView({
       )}
 
       {/* Adjust / Add Stock Modal */}
-      {(editingProduct || newProductOpen) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
+      {(editingProduct || newProductOpen) &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 z-[70] flex items-end justify-center bg-[#0e1a1c]/35 backdrop-blur-[6px] sm:items-center sm:p-4">
           <form
             onSubmit={handleSave}
-            className="glass-card w-full max-w-md bg-[var(--surface-solid)] p-6 space-y-4"
+            className="glass-card max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto overscroll-contain rounded-b-none rounded-t-[28px] bg-[var(--surface-solid)] p-5 pb-[max(20px,env(safe-area-inset-bottom))] sm:rounded-[28px] sm:p-6"
           >
             <div className="flex items-center gap-2">
               <Package className="h-5 w-5" />
@@ -398,8 +401,9 @@ export function StockView({
               </button>
             </div>
           </form>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 }

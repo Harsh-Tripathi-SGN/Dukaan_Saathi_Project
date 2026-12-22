@@ -1,19 +1,28 @@
-import { DashboardSnapshot } from "../types";
+import { AliasTargetType, DashboardSnapshot } from "../types";
 import {
   actOnAlertDb,
+  addQuoteBidDb,
   adjustInventoryStockDb,
+  awardQuoteBidDb,
   confirmPurchaseDb,
+  createQuoteRequestDb,
+  createShopAliasDb,
   deleteShopAliasDb,
   getDashboardSnapshotDb,
   onboardShopDb,
   recordSupplierPaymentDb,
   reversePurchaseDb,
+  upsertSupplierDb,
 } from "./prisma-repo";
 import {
   actOnAlert,
+  addQuoteBid,
   adjustInventoryStock,
+  awardQuoteBid,
   confirmPurchase,
   ConfirmPurchaseInput,
+  createQuoteRequest,
+  createShopAlias,
   deleteShopAlias,
   getDashboardSnapshot,
   onboardShop,
@@ -22,6 +31,8 @@ import {
   RecordSupplierPaymentInput,
   reversePurchase,
   switchActiveBusiness,
+  upsertSupplier,
+  UpsertSupplierInput,
 } from "./transactions";
 
 function useLiveDatabase(): boolean {
@@ -83,6 +94,54 @@ export const erpService = {
     return useLiveDatabase()
       ? deleteShopAliasDb(aliasId, businessId)
       : deleteShopAlias(aliasId, businessId);
+  },
+  async createAlias(input: {
+    businessId?: string;
+    rawAlias: string;
+    targetType: AliasTargetType;
+    targetId: string;
+  }) {
+    return useLiveDatabase()
+      ? createShopAliasDb(input)
+      : createShopAlias(input);
+  },
+  async upsertSupplier(input: UpsertSupplierInput) {
+    return useLiveDatabase()
+      ? upsertSupplierDb(input)
+      : upsertSupplier(input);
+  },
+  async createQuote(input: {
+    businessId?: string;
+    title: string;
+    productId: string;
+    quantity: number;
+    dueDays: number;
+  }) {
+    return useLiveDatabase()
+      ? createQuoteRequestDb(input)
+      : createQuoteRequest(input);
+  },
+  async addQuoteBid(input: {
+    businessId?: string;
+    quoteId: string;
+    supplierId: string;
+    unitPrice: number;
+    leadDays: number;
+    note?: string | null;
+    substituteOf?: string | null;
+  }) {
+    return useLiveDatabase()
+      ? addQuoteBidDb(input)
+      : addQuoteBid(input);
+  },
+  async awardQuote(input: {
+    businessId?: string;
+    quoteId: string;
+    supplierId: string | null;
+  }) {
+    return useLiveDatabase()
+      ? awardQuoteBidDb(input)
+      : awardQuoteBid(input);
   },
   async recordRejection(input: Parameters<typeof recordPilotRejection>[0]) {
     recordPilotRejection(input);

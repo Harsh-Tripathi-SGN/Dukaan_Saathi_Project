@@ -1,6 +1,11 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
-import { SEED_ALIASES, SEED_PRODUCTS, SEED_SUPPLIERS } from "../src/lib/seed-data";
+import {
+  SEED_ALIASES,
+  SEED_PRODUCTS,
+  SEED_QUOTES,
+  SEED_SUPPLIERS,
+} from "../src/lib/seed-data";
 
 const adapter = new PrismaPg({
   connectionString: process.env.DIRECT_URL ?? process.env.DATABASE_URL!,
@@ -50,13 +55,36 @@ async function main() {
         : null;
     await prisma.supplier.upsert({
       where: { id: s.id },
-      update: {},
+      update: {
+        contactPerson: s.contactPerson,
+        role: s.role,
+        email: s.email,
+        city: s.city,
+        category: s.category,
+        kind: s.kind,
+        starred: s.starred,
+        rating: s.rating,
+        paymentTerms: s.paymentTerms,
+        leadTimeDays: s.leadTimeDays,
+        onTimeRate: s.onTimeRate,
+      },
       create: {
         id: s.id,
         businessId: business.id,
         name: s.name,
+        contactPerson: s.contactPerson,
+        role: s.role,
+        email: s.email,
         phone: s.phone,
         whatsapp: s.whatsapp,
+        city: s.city,
+        category: s.category,
+        kind: s.kind,
+        starred: s.starred,
+        rating: s.rating,
+        paymentTerms: s.paymentTerms,
+        leadTimeDays: s.leadTimeDays,
+        onTimeRate: s.onTimeRate,
         openingDue: s.openingDue,
         totalPurchases: s.totalPurchases,
         totalPaid: s.totalPaid,
@@ -87,7 +115,38 @@ async function main() {
     });
   }
 
-  console.log("Seeded Dukaan Saathi demo business with 25 Kirana products & 4 suppliers.");
+  const existingQuotes = await prisma.quoteRequest.count({
+    where: { businessId: business.id },
+  });
+  if (existingQuotes === 0) {
+    for (const q of SEED_QUOTES) {
+      await prisma.quoteRequest.create({
+        data: {
+          id: q.id,
+          businessId: business.id,
+          number: q.number,
+          title: q.title,
+          productId: q.productId,
+          quantity: q.quantity,
+          dueDays: q.dueDays,
+          status: q.status,
+          awardedSupplierId: q.awardedSupplierId,
+          bids: {
+            create: q.bids.map((b) => ({
+              id: b.id,
+              supplierId: b.supplierId,
+              unitPrice: b.unitPrice,
+              leadDays: b.leadDays,
+              note: b.note,
+              substituteOf: b.substituteOf,
+            })),
+          },
+        },
+      });
+    }
+  }
+
+  console.log("Seeded Dukaan Saathi demo business with 25 Kirana products, 4 suppliers & 3 quote requests.");
 }
 
 main()

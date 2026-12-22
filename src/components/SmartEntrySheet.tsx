@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
@@ -44,6 +45,7 @@ const DEMO_PHRASES = [
   "Chhoti Coke 12 bottle aayi Sharma ji se 216 rupaye",
   "Coke 10 bottle aayi Gupta se 350 rupaye",
   "Ramesh ko 2000 diye UPI se",
+  "Add supplier Tripathi Ji phone 9876543210 city Kanpur",
 ];
 
 export function SmartEntrySheet({
@@ -52,12 +54,16 @@ export function SmartEntrySheet({
   snapshot,
   onClose,
   onConfirmed,
+  onVoiceAddSupplier,
 }: {
   open: boolean;
   initialText?: string;
   snapshot: DashboardSnapshot;
   onClose: () => void;
   onConfirmed: (newSnapshot: DashboardSnapshot, toastMessage: string) => void;
+  onVoiceAddSupplier?: (
+    draft: NonNullable<ParsedTransactionDraft["newSupplierDraft"]>
+  ) => void;
 }) {
   const [mode, setMode] = useState<"ai" | "manual">("ai");
   const [textInput, setTextInput] = useState(initialText || "");
@@ -120,6 +126,11 @@ export function SmartEntrySheet({
   };
 
   const loadDraftIntoForm = (d: ParsedTransactionDraft) => {
+    if (d.intent === "ADD_SUPPLIER" && d.newSupplierDraft && onVoiceAddSupplier) {
+      onVoiceAddSupplier(d.newSupplierDraft);
+      onClose();
+      return;
+    }
     setDraft(d);
     const shouldPreserve =
       preserveFormEditsRef.current && (items.length > 0 || editedFields.size > 0);
@@ -596,7 +607,7 @@ export function SmartEntrySheet({
       if (!res.ok) throw new Error(data.error || "Failed to save purchase");
       onConfirmed(
         data.snapshot,
-        `Confirmed ${formatINR(billTotal)} bill from ${supplierName} — Stock, Khata & Alerts updated!`
+        `Confirmed ${formatINR(billTotal)} bill from ${supplierName} — Stock, Supplier Ledger & Alerts updated!`
       );
       onClose();
     } catch (err) {
@@ -623,16 +634,16 @@ export function SmartEntrySheet({
     onClose();
   };
 
-  return (
+  const sheetNode = (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+        <div className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center sm:p-4">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={handleCancelDraft}
-            className="fixed inset-0 bg-black/45 backdrop-blur-sm"
+            className="fixed inset-0 bg-[#0e1a1c]/35 backdrop-blur-[6px]"
           />
 
           <motion.div
@@ -640,10 +651,10 @@ export function SmartEntrySheet({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 36, scale: 0.98 }}
             transition={{ type: "spring", stiffness: 380, damping: 32 }}
-            className="glass-card relative z-10 max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-b-none rounded-t-[28px] bg-[var(--surface-solid)] p-5 shadow-2xl sm:rounded-[28px] sm:p-6"
+            className="glass-card relative z-10 max-h-[92dvh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-b-none rounded-t-[28px] bg-[var(--surface-solid)] p-5 pb-[max(20px,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[28px] sm:p-6"
           >
             {/* Header */}
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-[20px] font-bold tracking-tight">
                   {draft
@@ -659,7 +670,8 @@ export function SmartEntrySheet({
               <button
                 type="button"
                 onClick={handleCancelDraft}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-track)] cursor-pointer"
+                aria-label="Close transaction entry"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-track)] sm:h-9 sm:w-9 cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1298,4 +1310,7 @@ export function SmartEntrySheet({
       )}
     </AnimatePresence>
   );
+
+  if (typeof document === "undefined") return sheetNode;
+  return createPortal(sheetNode, document.body);
 }

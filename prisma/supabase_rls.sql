@@ -76,3 +76,26 @@ CREATE POLICY "pilot_metric_events_tenant_isolation" ON pilot_metric_events
   FOR ALL
   USING (business_id IN (SELECT id FROM businesses WHERE owner_user_id = auth.uid()::text))
   WITH CHECK (business_id IN (SELECT id FROM businesses WHERE owner_user_id = auth.uid()::text));
+
+ALTER TABLE quote_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE quote_bids ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "quote_requests_tenant_isolation" ON quote_requests
+  FOR ALL
+  USING (business_id IN (SELECT id FROM businesses WHERE owner_user_id = auth.uid()::text))
+  WITH CHECK (business_id IN (SELECT id FROM businesses WHERE owner_user_id = auth.uid()::text));
+
+CREATE POLICY "quote_bids_tenant_isolation" ON quote_bids
+  FOR ALL
+  USING (
+    quote_id IN (
+      SELECT id FROM quote_requests
+      WHERE business_id IN (SELECT id FROM businesses WHERE owner_user_id = auth.uid()::text)
+    )
+  )
+  WITH CHECK (
+    quote_id IN (
+      SELECT id FROM quote_requests
+      WHERE business_id IN (SELECT id FROM businesses WHERE owner_user_id = auth.uid()::text)
+    )
+  );

@@ -3,9 +3,10 @@
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2 } from "lucide-react";
-import { DashboardSnapshot } from "@/lib/types";
+import { DashboardSnapshot, ParsedSupplierDraft } from "@/lib/types";
 import { getAuthSession } from "@/lib/auth/client";
 import { LoginScreen } from "@/components/AuthScreens";
+import { LaunchSplash } from "@/components/LaunchSplash";
 import {
   FloatingLeftDock,
   MobileBottomDock,
@@ -18,9 +19,10 @@ import { StockView } from "./StockView";
 import { SuppliersView } from "./SuppliersView";
 import { PurchasesView } from "./PurchasesView";
 import { PilotInsightsView } from "./PilotInsightsView";
+import { SupportActionTarget, SupportView } from "./SupportView";
 import { SmartEntrySheet } from "./SmartEntrySheet";
 import { PaymentSheet } from "./PaymentSheet";
-import { MemoryModal, OnboardingModal } from "./SetupAndMemoryModals";
+import { MemoryModal, OnboardingModal, SupplierFormModal } from "./SetupAndMemoryModals";
 
 export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnapshot }) {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot>(initialSnapshot);
@@ -33,6 +35,10 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
   const [paymentSupplierId, setPaymentSupplierId] = useState<string | undefined>(undefined);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [supplierModalOpen, setSupplierModalOpen] = useState(false);
+  const [supplierPrefill, setSupplierPrefill] = useState<ParsedSupplierDraft | null>(null);
+  const [purchasesInitialView, setPurchasesInitialView] = useState<"list" | "calendar">("list");
+  const [purchasesInitialDate, setPurchasesInitialDate] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [authState, setAuthState] = useState<"checking" | "unauthenticated" | "authenticated">("checking");
 
@@ -137,20 +143,29 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
 
   if (authState === "checking") {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#efefec] text-[#111315]">
-        <div className="glass-card px-6 py-4 text-[15px] font-semibold">
-          Loading Dukaan Saathi...
+      <>
+        <LaunchSplash />
+        <div className="flex min-h-dvh items-center justify-center bg-[#fff8f0] text-[#111315]">
+          <div className="glass-card px-6 py-4 text-[15px] font-semibold">
+            Loading Dukaan Saathi...
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
   if (authState === "unauthenticated") {
-    return <LoginScreen onSuccess={() => setAuthState("authenticated")} />;
+    return (
+      <>
+        <LaunchSplash />
+        <LoginScreen onSuccess={() => setAuthState("authenticated")} />
+      </>
+    );
   }
 
   return (
-    <div className="relative min-h-screen pb-24 md:pb-12">
+    <div className="relative min-h-dvh pb-[calc(96px+env(safe-area-inset-bottom))] md:pb-12">
+      <LaunchSplash />
       {/* Cadra Organic Animated Mesh */}
       <div className="mesh" aria-hidden="true">
         <i className="mesh__blob mesh__a" />
@@ -170,9 +185,11 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
         onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
         onOpenMemory={() => setMemoryOpen(true)}
         onOpenOnboarding={() => setOnboardingOpen(true)}
+        onOpenSupport={() => setActiveTab("support")}
       />
 
       <FloatingLeftDock
+        activeTab={activeTab}
         onOpenSmartEntry={() => {
           setSmartPrefill(undefined);
           setSmartEntryOpen(true);
@@ -182,9 +199,10 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
         onOpenMemory={() => setMemoryOpen(true)}
         onOpenOnboarding={() => setOnboardingOpen(true)}
         onGoPilot={() => setActiveTab("pilot")}
+        onOpenSupport={() => setActiveTab("support")}
       />
 
-      <main className="relative z-10 mx-auto w-full max-w-6xl px-4 pt-3 md:pl-24 md:pr-8">
+      <main className="relative z-10 mx-auto w-full max-w-[1840px] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-3 md:pl-[calc(20px+60px+clamp(16px,1.6vw,28px))] md:pr-[clamp(16px,1.6vw,28px)]">
         <motion.div
           key={`${snapshot.business.id}:${activeTab}`}
           initial={{ opacity: 0, y: 8 }}
@@ -212,6 +230,14 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
                   setPaymentOpen(true);
                 }}
                 onNavigateTab={(t) => setActiveTab(t)}
+                onOpenLedgerCalendar={(dateKey) => {
+                  setPurchasesInitialView("calendar");
+                  setPurchasesInitialDate(dateKey || null);
+                  setActiveTab("purchases");
+                }}
+                onSnapshotUpdate={(next) => setSnapshot(next)}
+                onToast={showToast}
+                onOpenMemory={() => setMemoryOpen(true)}
               />
             )}
 
@@ -229,6 +255,16 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
                   setPaymentSupplierId(supId);
                   setPaymentOpen(true);
                 }}
+                onSnapshotUpdate={(next) => setSnapshot(next)}
+                onToast={showToast}
+                onOpenNewSupplier={() => {
+                  setSupplierPrefill(null);
+                  setSupplierModalOpen(true);
+                }}
+                onQuickPurchase={(prefillText) => {
+                  setSmartPrefill(prefillText);
+                  setSmartEntryOpen(true);
+                }}
               />
             )}
 
@@ -236,10 +272,39 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
               <PurchasesView
                 snapshot={snapshot}
                 onSnapshotUpdate={(s, msg) => handleSnapshotUpdate(s, msg)}
+                initialViewMode={purchasesInitialView}
+                initialSelectedDate={purchasesInitialDate}
+                onConsumedInitialView={() => {
+                  setPurchasesInitialView("list");
+                  setPurchasesInitialDate(null);
+                }}
               />
             )}
 
             {activeTab === "pilot" && <PilotInsightsView snapshot={snapshot} />}
+
+            {activeTab === "support" && (
+              <SupportView
+                snapshot={snapshot}
+                onNavigateTab={(t) => setActiveTab(t)}
+                onToast={showToast}
+                onPerformAction={(action: SupportActionTarget) => {
+                  if (action.type === "tab") {
+                    setActiveTab(action.tab);
+                  } else if (action.type === "smart-entry") {
+                    setSmartPrefill(action.prefill);
+                    setSmartEntryOpen(true);
+                  } else if (action.type === "payment") {
+                    setPaymentSupplierId(undefined);
+                    setPaymentOpen(true);
+                  } else if (action.type === "memory") {
+                    setMemoryOpen(true);
+                  } else if (action.type === "onboarding") {
+                    setOnboardingOpen(true);
+                  }
+                }}
+              />
+            )}
         </motion.div>
       </main>
 
@@ -259,6 +324,21 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
         snapshot={snapshot}
         onClose={() => setSmartEntryOpen(false)}
         onConfirmed={(next, msg) => handleSnapshotUpdate(next, msg)}
+        onVoiceAddSupplier={(draft) => {
+          setSupplierPrefill(draft);
+          setSupplierModalOpen(true);
+        }}
+      />
+
+      <SupplierFormModal
+        open={supplierModalOpen}
+        snapshot={snapshot}
+        initialDraft={supplierPrefill}
+        onClose={() => {
+          setSupplierModalOpen(false);
+          setSupplierPrefill(null);
+        }}
+        onSaved={(next, msg) => handleSnapshotUpdate(next, msg)}
       />
 
       <PaymentSheet
@@ -287,13 +367,15 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
       <AnimatePresence>
         {toast && (
           <motion.div
+            role="status"
+            aria-live="polite"
             initial={{ opacity: 0, y: 24, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.96 }}
-            className="fixed bottom-24 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--hero-obsidian)] px-5 py-3 text-[13px] font-semibold text-[var(--hero-obsidian-ink)] shadow-2xl md:bottom-8"
+            className="fixed bottom-[calc(88px+env(safe-area-inset-bottom))] left-1/2 z-[80] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--hero-obsidian)] px-5 py-3 text-[13px] font-semibold text-[var(--hero-obsidian-ink)] shadow-2xl md:bottom-8"
           >
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#58b985]" />
-            <span className="whitespace-nowrap">{toast}</span>
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#58b985]" aria-hidden="true" />
+            <span className="truncate sm:whitespace-nowrap">{toast}</span>
           </motion.div>
         )}
       </AnimatePresence>
