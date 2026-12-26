@@ -1,40 +1,50 @@
 import { NextRequest, NextResponse } from "next/server";
 import { erpService } from "@/lib/erp/service";
+import {
+  assertJsonContentType,
+  assertSameOrigin,
+  getTrustedClientIp,
+  requireAuthenticatedUser,
+} from "@/lib/security/guard";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
+import { logSecurityEvent } from "@/lib/security/audit-log";
+import { safeErrorResponse } from "@/lib/security/errors";
+import { upsertSupplierSchema } from "@/lib/security/schemas";
 
 export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const ip = getTrustedClientIp(req);
   try {
-    const { id } = await context.params;
-    const body = await req.json();
-    const result = await erpService.upsertSupplier({
-      businessId: body?.businessId,
-      supplierId: id,
-      name: body?.name,
-      contactPerson: body?.contactPerson,
-      role: body?.role,
-      email: body?.email,
-      phone: body?.phone,
-      whatsapp: body?.whatsapp,
-      city: body?.city,
-      category: body?.category,
-      kind: body?.kind,
-      starred: typeof body?.starred === "boolean" ? body.starred : undefined,
-      rating: body?.rating !== undefined ? Number(body.rating) : undefined,
-      paymentTerms:
-        body?.paymentTerms !== undefined ? Number(body.paymentTerms) : undefined,
-      leadTimeDays:
-        body?.leadTimeDays !== undefined ? Number(body.leadTimeDays) : undefined,
+    assertSameOrigin(req);
+    assertJsonContentType(req);
+    const user = await requireAuthenticatedUser();
+
+    await enforceRateLimit({
+      key: `mut:supplier-patch:${user.id}`,
+      limit: 120,
+      windowMs: 60 * 1000,
     });
+
+    const { id } = await context.params;
+    const parsed = upsertSupplierSchema.parse(await req.json());
+    const result = await erpService.upsertSupplier(user.id, {
+      ...parsed,
+      supplierId: id,
+      email: parsed.email === undefined ? undefined : parsed.email || null,
+    });
+
+    await logSecurityEvent({
+      userId: user.id,
+      businessId: result.snapshot.business.id,
+      eventType: "SUPPLIER_UPDATED",
+      ipAddress: ip,
+      metadata: { supplierId: id },
+    });
+
     return NextResponse.json(result);
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : "Failed to update supplier",
-      },
-      { status: 400 }
-    );
+    return safeErrorResponse(error, "Failed to update supplier.", "api/suppliers/id");
   }
 }

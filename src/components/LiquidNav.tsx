@@ -2,7 +2,6 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
 import {
   Bell,
@@ -21,7 +20,7 @@ import {
   Users,
 } from "lucide-react";
 import { BusinessDTO } from "@/lib/types";
-import { signOut } from "@/lib/auth/client";
+import { signOut, type AuthSession } from "@/lib/auth/client";
 import { useAuthSession } from "@/lib/auth/use-auth-session";
 
 export type NavTabId = "today" | "stock" | "suppliers" | "purchases" | "pilot" | "support";
@@ -127,6 +126,8 @@ export function TopBar({
   onOpenMemory,
   onOpenOnboarding,
   onOpenSupport,
+  onOpenDeleteAccount,
+  initialSession,
 }: {
   business: BusinessDTO;
   allBusinesses: BusinessDTO[];
@@ -140,13 +141,14 @@ export function TopBar({
   onOpenMemory: () => void;
   onOpenOnboarding: () => void;
   onOpenSupport: () => void;
+  onOpenDeleteAccount?: () => void;
+  initialSession?: AuthSession | null;
 }) {
   const [shopMenuOpen, setShopMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const accountContainerRef = useRef<HTMLDivElement>(null);
-  const session = useAuthSession();
-  const router = useRouter();
+  const session = useAuthSession(initialSession);
   const initials = (session?.ownerName || business.ownerName).slice(0, 2).toUpperCase();
 
   useEffect(() => {
@@ -449,13 +451,34 @@ export function TopBar({
                   <LifeBuoy className="h-4 w-4" />
                   Help &amp; Support
                 </button>
+                <div className="flex items-center gap-3 px-3 py-1.5 text-[11.5px] font-semibold text-[var(--ink-muted)]">
+                  <Link href="/privacy" onClick={() => setAccountOpen(false)} className="hover:underline">
+                    Privacy
+                  </Link>
+                  <span>·</span>
+                  <Link href="/terms" onClick={() => setAccountOpen(false)} className="hover:underline">
+                    Terms
+                  </Link>
+                </div>
+                {session && onOpenDeleteAccount && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountOpen(false);
+                      onOpenDeleteAccount();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left text-[12.5px] font-semibold text-[var(--ink-muted)] hover:bg-[#c8553d]/10 hover:text-[#c8553d] cursor-pointer"
+                  >
+                    Delete account &amp; data
+                  </button>
+                )}
                 {session ? (
                   <button
                     type="button"
                     onClick={async () => {
                       setAccountOpen(false);
                       await signOut();
-                      router.push("/login");
+                      window.location.assign("/login");
                     }}
                     className="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-[13px] font-semibold text-[#c8553d] hover:bg-[#c8553d]/10 cursor-pointer"
                   >

@@ -1,23 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
 import { erpService } from "@/lib/erp/service";
+import {
+  assertJsonContentType,
+  assertSameOrigin,
+  requireAuthenticatedUser,
+} from "@/lib/security/guard";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
+import { safeErrorResponse } from "@/lib/security/errors";
+import { alertActionSchema } from "@/lib/security/schemas";
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    assertSameOrigin(req);
+    assertJsonContentType(req);
+    const user = await requireAuthenticatedUser();
+
+    await enforceRateLimit({
+      key: `mut:alert:${user.id}`,
+      limit: 120,
+      windowMs: 60 * 1000,
+    });
+
     const { id } = await context.params;
-    const body = await req.json();
-    const action = body?.action;
-    if (!["DONE", "IGNORED", "SNOOZED", "ACTIVE"].includes(action)) {
-      return NextResponse.json({ error: "Invalid alert action" }, { status: 400 });
-    }
-    const snapshot = await erpService.actOnAlert(id, action, body?.businessId);
+    const parsed = alertActionSchema.parse(await req.json());
+    const snapshot = await erpService.actOnAlert(
+      user.id,
+      id,
+      parsed.action,
+      parsed.businessId
+    );
     return NextResponse.json({ snapshot });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to update alert" },
-      { status: 400 }
-    );
+    return safeErrorResponse(error, "Failed to update alert.", "api/alerts");
   }
 }

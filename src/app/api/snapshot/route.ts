@@ -1,31 +1,62 @@
 import { NextRequest, NextResponse } from "next/server";
 import { erpService } from "@/lib/erp/service";
+import {
+  assertJsonContentType,
+  assertSameOrigin,
+  getTrustedClientIp,
+  requireAuthenticatedUser,
+} from "@/lib/security/guard";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
+import { safeErrorResponse } from "@/lib/security/errors";
+import { snapshotSwitchSchema } from "@/lib/security/schemas";
+import { logSecurityEvent } from "@/lib/security/audit-log";
 
 export async function GET(req: NextRequest) {
   try {
-    const businessId = req.nextUrl.searchParams.get("businessId") || undefined;
-    const snapshot = await erpService.getSnapshot(businessId);
+    const user = await requireAuthenticatedUser();
+    const ip = getTrustedClientIp(req);
+    await enforceRateLimit({
+      key: `snapshot:read:${user.id}:${ip}`,
+      limit: 120,
+      windowMs: 60 * 1000,
+    });
+
+    const businessId = req.nextUrl.searchParams.get("businessId")?.trim() || undefined;
+    const snapshot = await erpService.getSnapshot(user.id, businessId, {
+      ownerName: user.ownerName,
+      shopName: user.shopName,
+    });
     return NextResponse.json(snapshot);
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to load snapshot" },
-      { status: 500 }
-    );
+    return safeErrorResponse(error, "Failed to load shop data.", "api/snapshot:get");
   }
 }
 
 export async function POST(req: NextRequest) {
+  const ip = getTrustedClientIp(req);
   try {
-    const body = await req.json();
-    if (!body?.businessId) {
-      return NextResponse.json({ error: "businessId is required" }, { status: 400 });
-    }
-    const snapshot = await erpService.switchBusiness(String(body.businessId));
+    assertSameOrigin(req);
+    assertJsonContentType(req);
+    const user = await requireAuthenticatedUser();
+
+    await enforceRateLimit({
+      key: `snapshot:switch:${user.id}`,
+      limit: 60,
+      windowMs: 60 * 1000,
+    });
+
+    const parsed = snapshotSwitchSchema.parse(await req.json());
+    const snapshot = await erpService.switchBusiness(user.id, parsed.businessId);
+
+    await logSecurityEvent({
+      userId: user.id,
+      businessId: snapshot.business.id,
+      eventType: "SHOP_SWITCHED",
+      ipAddress: ip,
+    });
+
     return NextResponse.json(snapshot);
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to switch shop" },
-      { status: 400 }
-    );
+    return safeErrorResponse(error, "Failed to switch shop.", "api/snapshot:post");
   }
 }

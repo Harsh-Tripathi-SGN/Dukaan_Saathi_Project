@@ -33,6 +33,10 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
+# pre-launch security audit report & mutable local demo store (never commit or publish)
+AUDIT.md
+.dukaan-saathi-store.json
+
 # vercel
 .vercel
 

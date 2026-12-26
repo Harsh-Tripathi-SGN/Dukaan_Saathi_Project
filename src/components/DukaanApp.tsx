@@ -4,8 +4,7 @@ import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2 } from "lucide-react";
 import { DashboardSnapshot, ParsedSupplierDraft } from "@/lib/types";
-import { getAuthSession } from "@/lib/auth/client";
-import { LoginScreen } from "@/components/AuthScreens";
+import { hydrateAuthSession, type AuthSession } from "@/lib/auth/client";
 import { LaunchSplash } from "@/components/LaunchSplash";
 import {
   FloatingLeftDock,
@@ -22,9 +21,20 @@ import { PilotInsightsView } from "./PilotInsightsView";
 import { SupportActionTarget, SupportView } from "./SupportView";
 import { SmartEntrySheet } from "./SmartEntrySheet";
 import { PaymentSheet } from "./PaymentSheet";
-import { MemoryModal, OnboardingModal, SupplierFormModal } from "./SetupAndMemoryModals";
+import {
+  DeleteAccountModal,
+  MemoryModal,
+  OnboardingModal,
+  SupplierFormModal,
+} from "./SetupAndMemoryModals";
 
-export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnapshot }) {
+export function DukaanApp({
+  initialSnapshot,
+  initialSession,
+}: {
+  initialSnapshot: DashboardSnapshot;
+  initialSession: AuthSession;
+}) {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot>(initialSnapshot);
   const [activeTab, setActiveTab] = useState<NavTabId>("today");
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -35,54 +45,20 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
   const [paymentSupplierId, setPaymentSupplierId] = useState<string | undefined>(undefined);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
   const [supplierModalOpen, setSupplierModalOpen] = useState(false);
   const [supplierPrefill, setSupplierPrefill] = useState<ParsedSupplierDraft | null>(null);
   const [purchasesInitialView, setPurchasesInitialView] = useState<"list" | "calendar">("list");
   const [purchasesInitialDate, setPurchasesInitialDate] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [authState, setAuthState] = useState<"checking" | "unauthenticated" | "authenticated">("checking");
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  // Gate homepage behind login & sync signed-up ownerName & shopName into the active business
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session) {
-      setAuthState("unauthenticated");
-      return;
-    }
-    setAuthState("authenticated");
-    const nextOwner = session.ownerName?.trim();
-    const nextShop = session.shopName?.trim();
-    if (!nextOwner && !nextShop) return;
-
-    const needsSync =
-      (nextOwner && nextOwner !== snapshot.business.ownerName) ||
-      (nextShop && nextShop !== snapshot.business.name);
-    if (!needsSync) return;
-
-    fetch("/api/onboarding", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        businessId: snapshot.business.id,
-        shopName: nextShop || snapshot.business.name,
-        ownerName: nextOwner || snapshot.business.ownerName,
-        businessType: snapshot.business.businessType,
-        aiConsentAccepted: true,
-        openingStock: [],
-        openingSuppliers: [],
-      }),
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data?.snapshot) setSnapshot(data.snapshot);
-      })
-      .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    hydrateAuthSession(initialSession);
+  }, [initialSession]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -141,28 +117,6 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
     { id: "pilot", label: "Pilot" },
   ];
 
-  if (authState === "checking") {
-    return (
-      <>
-        <LaunchSplash />
-        <div className="flex min-h-dvh items-center justify-center bg-[#fff8f0] text-[#111315]">
-          <div className="glass-card px-6 py-4 text-[15px] font-semibold">
-            Loading Dukaan Saathi...
-          </div>
-        </div>
-      </>
-    );
-  }
-
-  if (authState === "unauthenticated") {
-    return (
-      <>
-        <LaunchSplash />
-        <LoginScreen onSuccess={() => setAuthState("authenticated")} />
-      </>
-    );
-  }
-
   return (
     <div className="relative min-h-dvh pb-[calc(96px+env(safe-area-inset-bottom))] md:pb-12">
       <LaunchSplash />
@@ -186,6 +140,8 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
         onOpenMemory={() => setMemoryOpen(true)}
         onOpenOnboarding={() => setOnboardingOpen(true)}
         onOpenSupport={() => setActiveTab("support")}
+        onOpenDeleteAccount={() => setDeleteAccountOpen(true)}
+        initialSession={initialSession}
       />
 
       <FloatingLeftDock
@@ -361,6 +317,12 @@ export function DukaanApp({ initialSnapshot }: { initialSnapshot: DashboardSnaps
         snapshot={snapshot}
         onClose={() => setOnboardingOpen(false)}
         onSnapshotUpdate={(next, msg) => handleSnapshotUpdate(next, msg)}
+      />
+
+      <DeleteAccountModal
+        open={deleteAccountOpen}
+        shopName={snapshot.business.name}
+        onClose={() => setDeleteAccountOpen(false)}
       />
 
       {/* Floating Success Toast */}

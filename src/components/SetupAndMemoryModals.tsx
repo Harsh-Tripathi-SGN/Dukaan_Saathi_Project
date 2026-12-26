@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { Brain, Building2, Check, Plus, RotateCcw, ShieldCheck, Star, Trash2, X } from "lucide-react";
+import { AlertTriangle, Brain, Building2, Check, Plus, ShieldCheck, Star, Trash2, X } from "lucide-react";
+import { deleteAccount } from "@/lib/auth/client";
 import { DashboardSnapshot, ParsedSupplierDraft, SupplierDTO, SupplierKind } from "@/lib/types";
 import { handleDecimalKeyDown, sanitizeDecimalInput } from "@/lib/input-validation";
 
@@ -293,23 +294,6 @@ export function OnboardingModal({
     }
   };
 
-  const handleResetDemo = async () => {
-    setSaving(true);
-    try {
-      await fetch("/api/onboarding", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "RESET_DEMO" }),
-      });
-      const res = await fetch("/api/snapshot");
-      const fresh = await res.json();
-      onSnapshotUpdate(fresh, "Reset to fresh 25-item Kirana demo store.");
-      onClose();
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const onboardingNode = (
     <AnimatePresence>
       {open && (
@@ -507,16 +491,7 @@ export function OnboardingModal({
               </span>
             </label>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleResetDemo}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-4 py-2 text-[12px] font-semibold text-[var(--ink-muted)] cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset 25-Item Demo</span>
-              </button>
-
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
               <button
                 type="submit"
                 disabled={saving}
@@ -983,4 +958,129 @@ export function SupplierFormModal({
 
   if (typeof document === "undefined") return modalNode;
   return createPortal(modalNode, document.body);
+}
+
+export function DeleteAccountModal({
+  open,
+  shopName,
+  onClose,
+}: {
+  open: boolean;
+  shopName: string;
+  onClose: () => void;
+}) {
+  const [confirmText, setConfirmText] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleClose = () => {
+    setConfirmText("");
+    setError(null);
+    onClose();
+  };
+
+  const handleDelete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (confirmText.trim() !== "DELETE") {
+      setError('Type "DELETE" in capital letters to confirm.');
+      return;
+    }
+    setDeleting(true);
+    try {
+      const res = await deleteAccount();
+      if ("error" in res) {
+        setError(res.error);
+        return;
+      }
+      window.location.assign("/signup");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const node = (
+    <AnimatePresence>
+      {open && (
+        <div className="fixed inset-0 z-[75] flex items-end justify-center sm:items-center sm:p-4">
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={handleClose}
+            className="fixed inset-0 bg-[#0e1a1c]/45 backdrop-blur-[6px]"
+          />
+          <motion.form
+            onSubmit={handleDelete}
+            initial={{ opacity: 0, y: 36 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 36 }}
+            className="glass-card relative z-10 w-full max-w-md space-y-4 rounded-b-none rounded-t-[28px] bg-[var(--surface-solid)] p-5 pb-[max(20px,env(safe-area-inset-bottom))] sm:rounded-[28px] sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#c8553d]/12 text-[#c8553d]">
+                  <AlertTriangle className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 className="text-[18px] font-bold">Delete account &amp; shop data</h2>
+                  <p className="text-[12px] text-[var(--ink-muted)]">
+                    Permanently erases {shopName} and your login.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleClose}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-track)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="rounded-2xl bg-[#c8553d]/10 p-3 text-[12.5px] font-medium text-[#c8553d]">
+              This permanently removes your stock, purchases, supplier dues, aliases, and account. It cannot be undone.
+            </p>
+
+            <div>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Type DELETE to confirm
+              </label>
+              <input
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                placeholder="DELETE"
+                className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-track)] px-3.5 py-2.5 text-[14px] font-bold outline-none"
+                required
+              />
+            </div>
+
+            {error && (
+              <p className="text-[12.5px] font-semibold text-[#c8553d]">{error}</p>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="rounded-full border border-[var(--border-subtle)] px-4 py-2 text-[13px] font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={deleting || confirmText.trim() !== "DELETE"}
+                className="rounded-full bg-[#c8553d] px-5 py-2 text-[13px] font-bold text-white disabled:opacity-50 cursor-pointer"
+              >
+                {deleting ? "Deleting..." : "Permanently delete"}
+              </button>
+            </div>
+          </motion.form>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+
+  if (typeof document === "undefined") return node;
+  return createPortal(node, document.body);
 }

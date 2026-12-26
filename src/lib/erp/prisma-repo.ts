@@ -1,9 +1,11 @@
 import { getPrisma } from "../db/prisma";
+import { AppError } from "../security/errors";
 import {
   AlertDTO,
   AliasTargetType,
   BusinessDTO,
   DashboardSnapshot,
+  InputSourceType,
   InventoryMovementDTO,
   PilotMetricEventDTO,
   ProductDTO,
@@ -11,13 +13,11 @@ import {
   QuoteRequestDTO,
   ShopAliasDTO,
   SupplierDTO,
-  SupplierKind,
   SupplierPaymentDTO,
 } from "../types";
 import {
   calculatePurchaseTotals,
   evaluateAlertsForState,
-  isSameLocalDay,
   roundMoney,
   roundQty,
 } from "./calculations";
@@ -32,24 +32,80 @@ function num(v: unknown): number {
   return Number(v ?? 0);
 }
 
-export async function getDashboardSnapshotDb(
-  requestedBusinessId?: string
-): Promise<DashboardSnapshot> {
-  const prisma = getPrisma();
-  const allBizRows = await prisma.business.findMany({
-    orderBy: { createdAt: "asc" },
-  });
-  if (allBizRows.length === 0) {
-    throw new Error("No business found in Supabase. Run npx tsx prisma/seed.ts.");
+interface ProfileHint {
+  ownerName?: string;
+  shopName?: string;
+}
+
+function getLocalDayBounds(now: Date): { start: Date; end: Date } {
+  const istOffsetMs = 5.5 * 60 * 60 * 1000;
+  const istNow = new Date(now.getTime() + istOffsetMs);
+  const y = istNow.getUTCFullYear();
+  const m = istNow.getUTCMonth();
+  const d = istNow.getUTCDate();
+  const startUtcMs = Date.UTC(y, m, d, 0, 0, 0, 0) - istOffsetMs;
+  const endUtcMs = startUtcMs + 24 * 60 * 60 * 1000;
+  return { start: new Date(startUtcMs), end: new Date(endUtcMs) };
+}
+
+async function resolveOwnedBusinessDb(
+  userId: string,
+  requestedBusinessId?: string,
+  profileHint?: ProfileHint
+) {
+  if (!userId) {
+    throw new AppError("Please log in to continue.", 401);
   }
 
-  const activeBizRow =
-    (requestedBusinessId
-      ? allBizRows.find((b) => b.id === requestedBusinessId)
-      : undefined) ?? allBizRows[0];
+  const prisma = getPrisma();
+  let allBizRows = await prisma.business.findMany({
+    where: { ownerUserId: userId },
+    orderBy: { createdAt: "asc" },
+  });
+
+  if (allBizRows.length === 0) {
+    if (requestedBusinessId) {
+      throw new AppError("Shop not found or access denied.", 403);
+    }
+    const created = await prisma.business.create({
+      data: {
+        ownerUserId: userId,
+        name: profileHint?.shopName?.trim() || "My Shop",
+        ownerName: profileHint?.ownerName?.trim() || "Shopkeeper",
+        businessType: "KIRANA",
+        onboardingCompleted: true,
+        aiConsentAcceptedAt: new Date(),
+      },
+    });
+    allBizRows = [created];
+  }
+
+  const activeBizRow = requestedBusinessId
+    ? allBizRows.find((b) => b.id === requestedBusinessId)
+    : allBizRows[0];
+
+  if (!activeBizRow) {
+    throw new AppError("Shop not found or access denied.", 403);
+  }
+
+  return { activeBizRow, allBizRows };
+}
+
+export async function getDashboardSnapshotDb(
+  userId: string,
+  requestedBusinessId?: string,
+  profileHint?: ProfileHint
+): Promise<DashboardSnapshot> {
+  const prisma = getPrisma();
+  const { activeBizRow, allBizRows } = await resolveOwnedBusinessDb(
+    userId,
+    requestedBusinessId,
+    profileHint
+  );
 
   const bizId = activeBizRow.id;
   const now = new Date();
+  const { start: dayStart, end: dayEnd } = getLocalDayBounds(now);
 
   const [
     prodRows,
@@ -61,38 +117,50 @@ export async function getDashboardSnapshotDb(
     aliasRows,
     pilotRows,
     quoteRows,
+    purchasesTodayAgg,
+    paymentsTodayAgg,
   ] = await Promise.all([
     prisma.product.findMany({
       where: { businessId: bizId, isActive: true },
       orderBy: { name: "asc" },
+      take: 500,
     }),
     prisma.supplier.findMany({
       where: { businessId: bizId, isActive: true },
       orderBy: [{ currentDue: "desc" }, { name: "asc" }],
+      take: 500,
     }),
     prisma.purchase.findMany({
       where: { businessId: bizId },
       include: { items: { include: { product: true } }, supplier: true },
       orderBy: { purchasedAt: "desc" },
+      take: 250,
     }),
     prisma.supplierPayment.findMany({
       where: { businessId: bizId },
       include: { supplier: true },
       orderBy: { paidAt: "desc" },
+      take: 250,
     }),
     prisma.inventoryMovement.findMany({
       where: { businessId: bizId },
       include: { product: true },
       orderBy: { createdAt: "desc" },
+      take: 300,
     }),
-    prisma.alert.findMany({ where: { businessId: bizId } }),
+    prisma.alert.findMany({
+      where: { businessId: bizId },
+      take: 300,
+    }),
     prisma.shopAlias.findMany({
       where: { businessId: bizId },
       orderBy: { usageCount: "desc" },
+      take: 300,
     }),
     prisma.pilotMetricEvent.findMany({
       where: { businessId: bizId },
       orderBy: { createdAt: "desc" },
+      take: 250,
     }),
     prisma.quoteRequest.findMany({
       where: { businessId: bizId },
@@ -101,12 +169,29 @@ export async function getDashboardSnapshotDb(
         bids: { include: { supplier: true }, orderBy: { unitPrice: "asc" } },
       },
       orderBy: { createdAt: "desc" },
+      take: 100,
+    }),
+    prisma.purchase.aggregate({
+      where: {
+        businessId: bizId,
+        status: "CONFIRMED",
+        purchasedAt: { gte: dayStart, lt: dayEnd },
+      },
+      _sum: { totalAmount: true },
+    }),
+    prisma.supplierPayment.aggregate({
+      where: {
+        businessId: bizId,
+        paymentType: { not: "REVERSAL_CREDIT" },
+        paidAt: { gte: dayStart, lt: dayEnd },
+      },
+      _sum: { amount: true },
     }),
   ]);
 
+  // Never serialize internal ownerUserId in API/SSR client snapshots
   const mapBiz = (b: (typeof allBizRows)[number]): BusinessDTO => ({
     id: b.id,
-    ownerUserId: b.ownerUserId,
     name: b.name,
     ownerName: b.ownerName,
     businessType: b.businessType,
@@ -293,20 +378,8 @@ export async function getDashboardSnapshotDb(
     createdAt: e.createdAt.toISOString(),
   }));
 
-  const confirmedPurchases = purchases.filter((p) => p.status === "CONFIRMED");
-  const purchasesToday = roundMoney(
-    confirmedPurchases
-      .filter((p) => isSameLocalDay(p.purchasedAt, now))
-      .reduce((s, p) => s + p.totalAmount, 0)
-  );
-  const paymentsToday = roundMoney(
-    payments
-      .filter(
-        (p) =>
-          p.paymentType !== "REVERSAL_CREDIT" && isSameLocalDay(p.paidAt, now)
-      )
-      .reduce((s, p) => s + p.amount, 0)
-  );
+  const purchasesToday = roundMoney(num(purchasesTodayAgg._sum.totalAmount));
+  const paymentsToday = roundMoney(num(paymentsTodayAgg._sum.amount));
   const totalSupplierDue = roundMoney(
     suppliers.reduce((s, x) => s + x.currentDue, 0)
   );
@@ -345,15 +418,18 @@ export async function getDashboardSnapshotDb(
   };
 }
 
-export async function confirmPurchaseDb(input: ConfirmPurchaseInput): Promise<{
+export async function confirmPurchaseDb(
+  userId: string,
+  input: ConfirmPurchaseInput
+): Promise<{
   purchase: PurchaseDTO;
   snapshot: DashboardSnapshot;
 }> {
   const prisma = getPrisma();
-  const biz = input.businessId
-    ? await prisma.business.findUnique({ where: { id: input.businessId } })
-    : await prisma.business.findFirst({ orderBy: { createdAt: "asc" } });
-  if (!biz) throw new Error("Business not found.");
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(
+    userId,
+    input.businessId
+  );
   const businessId = biz.id;
 
   const { totalAmount, paidAmount, dueAmount } = calculatePurchaseTotals(
@@ -373,11 +449,17 @@ export async function confirmPurchaseDb(input: ConfirmPurchaseInput): Promise<{
           },
         });
 
+    if (!supplier && input.supplierId) {
+      throw new AppError("Selected supplier not found in your shop.", 404);
+    }
+
     if (!supplier) {
+      const cleanName = input.supplierName.trim();
+      if (!cleanName) throw new AppError("Supplier name is required.", 400);
       supplier = await tx.supplier.create({
         data: {
           businessId,
-          name: input.supplierName.trim(),
+          name: cleanName,
           phone: input.supplierPhone?.trim() || null,
           whatsapp: input.supplierPhone?.replace(/\D/g, "") || null,
         },
@@ -420,7 +502,8 @@ export async function confirmPurchaseDb(input: ConfirmPurchaseInput): Promise<{
         totalAmount,
         paidAmount,
         dueAmount,
-        dueDate: dueAmount > 0 && input.dueDateIso ? new Date(input.dueDateIso) : null,
+        dueDate:
+          dueAmount > 0 && input.dueDateIso ? new Date(input.dueDateIso) : null,
         status: "CONFIRMED",
         sourceType: input.sourceType,
         rawInputText: input.rawInputText ?? null,
@@ -439,6 +522,10 @@ export async function confirmPurchaseDb(input: ConfirmPurchaseInput): Promise<{
               name: { equals: rawItem.productName.trim(), mode: "insensitive" },
             },
           });
+
+      if (!product && rawItem.productId) {
+        throw new AppError("Selected product not found in your shop.", 404);
+      }
 
       if (!product) {
         product = await tx.product.create({
@@ -559,29 +646,42 @@ export async function confirmPurchaseDb(input: ConfirmPurchaseInput): Promise<{
     return purchase.id;
   });
 
-  const snapshot = await getDashboardSnapshotDb(businessId);
+  const snapshot = await getDashboardSnapshotDb(userId, businessId);
   const purchase = snapshot.purchases.find((p) => p.id === createdId)!;
   return { purchase, snapshot };
 }
 
 export async function reversePurchaseDb(
+  userId: string,
   purchaseId: string,
   reason = "Reversed by shopkeeper",
   businessId?: string
 ): Promise<DashboardSnapshot> {
   const prisma = getPrisma();
-  const purchase = await prisma.purchase.findUnique({
-    where: { id: purchaseId },
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(userId, businessId);
+
+  const purchase = await prisma.purchase.findFirst({
+    where: {
+      id: purchaseId,
+      businessId: biz.id,
+      business: { ownerUserId: userId },
+    },
     include: { items: true, supplier: true },
   });
-  if (!purchase) throw new Error("Purchase not found.");
-  if (purchase.status === "REVERSED") throw new Error("Purchase is already reversed.");
+  if (!purchase) throw new AppError("Purchase not found.", 404);
+  if (purchase.status === "REVERSED") {
+    throw new AppError("Purchase is already reversed.", 400);
+  }
 
   await prisma.$transaction(async (tx) => {
     for (const item of purchase.items) {
-      const prod = await tx.product.findUnique({ where: { id: item.productId } });
+      const prod = await tx.product.findFirst({
+        where: { id: item.productId, businessId: purchase.businessId },
+      });
       if (prod) {
-        const nextStock = roundQty(Math.max(0, num(prod.currentStock) - num(item.quantity)));
+        const nextStock = roundQty(
+          Math.max(0, num(prod.currentStock) - num(item.quantity))
+        );
         await tx.product.update({
           where: { id: prod.id },
           data: { currentStock: nextStock },
@@ -604,7 +704,10 @@ export async function reversePurchaseDb(
       where: { id: purchase.supplierId },
       data: {
         totalPurchases: roundMoney(
-          Math.max(0, num(purchase.supplier.totalPurchases) - num(purchase.totalAmount))
+          Math.max(
+            0,
+            num(purchase.supplier.totalPurchases) - num(purchase.totalAmount)
+          )
         ),
         totalPaid: roundMoney(
           Math.max(0, num(purchase.supplier.totalPaid) - num(purchase.paidAmount))
@@ -639,25 +742,34 @@ export async function reversePurchaseDb(
     });
   });
 
-  return getDashboardSnapshotDb(businessId || purchase.businessId);
+  return getDashboardSnapshotDb(userId, biz.id);
 }
 
 export async function recordSupplierPaymentDb(
+  userId: string,
   input: RecordSupplierPaymentInput
 ): Promise<{ payment: SupplierPaymentDTO; snapshot: DashboardSnapshot }> {
   const prisma = getPrisma();
-  const supplier = await prisma.supplier.findUnique({
-    where: { id: input.supplierId },
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(
+    userId,
+    input.businessId
+  );
+
+  const supplier = await prisma.supplier.findFirst({
+    where: { id: input.supplierId, businessId: biz.id },
   });
-  if (!supplier) throw new Error("Supplier not found.");
+  if (!supplier) throw new AppError("Supplier not found.", 404);
 
   const amount = roundMoney(input.amount);
   const currentDue = num(supplier.currentDue);
   if (!Number.isFinite(amount) || amount <= 0) {
-    throw new Error("Payment amount must be greater than zero.");
+    throw new AppError("Payment amount must be greater than zero.", 400);
   }
   if (amount > currentDue) {
-    throw new Error(`Payment (${amount}) cannot exceed current due (${currentDue}).`);
+    throw new AppError(
+      `Payment (${amount}) cannot exceed current due (${currentDue}).`,
+      400
+    );
   }
 
   const created = await prisma.$transaction(async (tx) => {
@@ -683,31 +795,46 @@ export async function recordSupplierPaymentDb(
     });
   });
 
-  const snapshot = await getDashboardSnapshotDb(supplier.businessId);
+  const snapshot = await getDashboardSnapshotDb(userId, supplier.businessId);
   const payment = snapshot.payments.find((p) => p.id === created.id)!;
   return { payment, snapshot };
 }
 
-export async function adjustInventoryStockDb(input: {
-  businessId?: string;
-  productId?: string | null;
-  name?: string;
-  category?: string;
-  unit?: string;
-  newStock: number;
-  lowStockThreshold?: number;
-  note?: string;
-}): Promise<DashboardSnapshot> {
+export async function adjustInventoryStockDb(
+  userId: string,
+  input: {
+    businessId?: string;
+    productId?: string | null;
+    name?: string;
+    category?: string;
+    unit?: string;
+    newStock: number;
+    lowStockThreshold?: number;
+    note?: string;
+  }
+): Promise<DashboardSnapshot> {
+  if (!Number.isFinite(input.newStock) || input.newStock < 0) {
+    throw new AppError("Stock quantity cannot be negative.", 400);
+  }
+  if (
+    input.lowStockThreshold !== undefined &&
+    (!Number.isFinite(input.lowStockThreshold) || input.lowStockThreshold < 0)
+  ) {
+    throw new AppError("Low-stock alert threshold cannot be negative.", 400);
+  }
+
   const prisma = getPrisma();
-  const biz = input.businessId
-    ? await prisma.business.findUnique({ where: { id: input.businessId } })
-    : await prisma.business.findFirst({ orderBy: { createdAt: "asc" } });
-  if (!biz) throw new Error("Business not found.");
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(
+    userId,
+    input.businessId
+  );
 
   await prisma.$transaction(async (tx) => {
     if (input.productId) {
-      const existing = await tx.product.findUnique({ where: { id: input.productId } });
-      if (!existing) throw new Error("Product not found.");
+      const existing = await tx.product.findFirst({
+        where: { id: input.productId, businessId: biz.id },
+      });
+      if (!existing) throw new AppError("Product not found.", 404);
       const delta = roundQty(input.newStock - num(existing.currentStock));
       await tx.product.update({
         where: { id: existing.id },
@@ -732,10 +859,12 @@ export async function adjustInventoryStockDb(input: {
         });
       }
     } else {
+      const cleanName = input.name?.trim();
+      if (!cleanName) throw new AppError("Product name is required.", 400);
       const prod = await tx.product.create({
         data: {
           businessId: biz.id,
-          name: input.name!.trim(),
+          name: cleanName,
           category: input.category?.trim() || "General",
           unit: input.unit?.trim() || "packet",
           currentStock: roundQty(input.newStock),
@@ -755,19 +884,17 @@ export async function adjustInventoryStockDb(input: {
     }
   });
 
-  return getDashboardSnapshotDb(biz.id);
+  return getDashboardSnapshotDb(userId, biz.id);
 }
 
 export async function actOnAlertDb(
+  userId: string,
   alertId: string,
   action: "DONE" | "IGNORED" | "SNOOZED" | "ACTIVE",
   businessId?: string
 ): Promise<DashboardSnapshot> {
   const prisma = getPrisma();
-  const biz = businessId
-    ? await prisma.business.findUnique({ where: { id: businessId } })
-    : await prisma.business.findFirst({ orderBy: { createdAt: "asc" } });
-  if (!biz) throw new Error("Business not found.");
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(userId, businessId);
 
   const type = alertId.startsWith("alert_pd_") ? "PAYMENT_DUE" : "LOW_STOCK";
   const entityType = type === "PAYMENT_DUE" ? "SUPPLIER" : "PRODUCT";
@@ -800,46 +927,59 @@ export async function actOnAlertDb(
     },
   });
 
-  return getDashboardSnapshotDb(biz.id);
+  return getDashboardSnapshotDb(userId, biz.id);
 }
 
 export async function deleteShopAliasDb(
+  userId: string,
   aliasId: string,
   businessId?: string
 ): Promise<DashboardSnapshot> {
   const prisma = getPrisma();
-  await prisma.shopAlias.deleteMany({ where: { id: aliasId } });
-  return getDashboardSnapshotDb(businessId);
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(userId, businessId);
+
+  const res = await prisma.shopAlias.deleteMany({
+    where: { id: aliasId, businessId: biz.id },
+  });
+  if (res.count === 0) {
+    throw new AppError("Alias not found.", 404);
+  }
+  return getDashboardSnapshotDb(userId, biz.id);
 }
 
-export async function createShopAliasDb(input: {
-  businessId?: string;
-  rawAlias: string;
-  targetType: AliasTargetType;
-  targetId: string;
-}): Promise<DashboardSnapshot> {
+export async function createShopAliasDb(
+  userId: string,
+  input: {
+    businessId?: string;
+    rawAlias: string;
+    targetType: AliasTargetType;
+    targetId: string;
+  }
+): Promise<DashboardSnapshot> {
   const prisma = getPrisma();
-  const biz = input.businessId
-    ? await prisma.business.findUnique({ where: { id: input.businessId } })
-    : await prisma.business.findFirst({ orderBy: { createdAt: "asc" } });
-  if (!biz) throw new Error("Business not found.");
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(
+    userId,
+    input.businessId
+  );
 
   const rawAlias = input.rawAlias.trim();
   const aliasText = normalizeAliasKey(rawAlias);
-  if (!aliasText) throw new Error("Spoken phrase / nickname is required.");
+  if (!aliasText) {
+    throw new AppError("Spoken phrase / nickname is required.", 400);
+  }
 
   let targetName = "";
   if (input.targetType === "SUPPLIER") {
     const sup = await prisma.supplier.findFirst({
       where: { id: input.targetId, businessId: biz.id },
     });
-    if (!sup) throw new Error("Selected supplier not found.");
+    if (!sup) throw new AppError("Selected supplier not found.", 404);
     targetName = sup.name;
   } else {
     const prod = await prisma.product.findFirst({
       where: { id: input.targetId, businessId: biz.id },
     });
-    if (!prod) throw new Error("Selected product not found.");
+    if (!prod) throw new AppError("Selected product not found.", 404);
     targetName = prod.name;
   }
 
@@ -869,24 +1009,27 @@ export async function createShopAliasDb(input: {
     },
   });
 
-  return getDashboardSnapshotDb(biz.id);
+  return getDashboardSnapshotDb(userId, biz.id);
 }
 
-export async function upsertSupplierDb(input: UpsertSupplierInput): Promise<{
+export async function upsertSupplierDb(
+  userId: string,
+  input: UpsertSupplierInput
+): Promise<{
   supplier: SupplierDTO;
   snapshot: DashboardSnapshot;
 }> {
   const prisma = getPrisma();
-  const biz = input.businessId
-    ? await prisma.business.findUnique({ where: { id: input.businessId } })
-    : await prisma.business.findFirst({ orderBy: { createdAt: "asc" } });
-  if (!biz) throw new Error("Business not found.");
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(
+    userId,
+    input.businessId
+  );
 
   if (input.supplierId) {
     const existing = await prisma.supplier.findFirst({
       where: { id: input.supplierId, businessId: biz.id },
     });
-    if (!existing) throw new Error("Supplier not found.");
+    if (!existing) throw new AppError("Supplier not found.", 404);
 
     const cleanPhone =
       input.phone !== undefined ? input.phone?.trim() || null : existing.phone;
@@ -918,25 +1061,27 @@ export async function upsertSupplierDb(input: UpsertSupplierInput): Promise<{
           : {}),
         ...(input.kind !== undefined ? { kind: input.kind } : {}),
         ...(input.starred !== undefined ? { starred: input.starred } : {}),
-        ...(input.rating !== undefined
+        ...(input.rating !== undefined && Number.isFinite(input.rating)
           ? { rating: Math.min(5, Math.max(1, Math.round(input.rating))) }
           : {}),
-        ...(input.paymentTerms !== undefined
+        ...(input.paymentTerms !== undefined &&
+        Number.isFinite(input.paymentTerms)
           ? { paymentTerms: Math.max(0, Math.round(input.paymentTerms)) }
           : {}),
-        ...(input.leadTimeDays !== undefined
+        ...(input.leadTimeDays !== undefined &&
+        Number.isFinite(input.leadTimeDays)
           ? { leadTimeDays: Math.max(1, Math.round(input.leadTimeDays)) }
           : {}),
       },
     });
 
-    const snapshot = await getDashboardSnapshotDb(biz.id);
+    const snapshot = await getDashboardSnapshotDb(userId, biz.id);
     const dto = snapshot.suppliers.find((s) => s.id === updated.id)!;
     return { supplier: dto, snapshot };
   }
 
   const name = input.name?.trim();
-  if (!name) throw new Error("Supplier name is required.");
+  if (!name) throw new AppError("Supplier name is required.", 400);
 
   const dup = await prisma.supplier.findFirst({
     where: {
@@ -944,9 +1089,11 @@ export async function upsertSupplierDb(input: UpsertSupplierInput): Promise<{
       name: { equals: name, mode: "insensitive" },
     },
   });
-  if (dup) throw new Error(`${name} is already in your suppliers.`);
+  if (dup) throw new AppError(`${name} is already in your suppliers.`, 400);
 
-  const due = roundMoney(Math.max(0, input.openingDue ?? 0));
+  const due = roundMoney(
+    Math.max(0, Number.isFinite(input.openingDue) ? input.openingDue! : 0)
+  );
   const cleanPhone = input.phone?.trim() || null;
   const cleanWa =
     input.whatsapp?.replace(/[^\d]/g, "") ||
@@ -965,9 +1112,18 @@ export async function upsertSupplierDb(input: UpsertSupplierInput): Promise<{
       category: input.category?.trim() || "General",
       kind: input.kind || "SUPPLIER",
       starred: Boolean(input.starred),
-      rating: Math.min(5, Math.max(1, Math.round(input.rating ?? 4))),
-      paymentTerms: Math.max(0, Math.round(input.paymentTerms ?? 15)),
-      leadTimeDays: Math.max(1, Math.round(input.leadTimeDays ?? 2)),
+      rating: Math.min(
+        5,
+        Math.max(1, Math.round(Number.isFinite(input.rating) ? input.rating! : 4))
+      ),
+      paymentTerms: Math.max(
+        0,
+        Math.round(Number.isFinite(input.paymentTerms) ? input.paymentTerms! : 15)
+      ),
+      leadTimeDays: Math.max(
+        1,
+        Math.round(Number.isFinite(input.leadTimeDays) ? input.leadTimeDays! : 2)
+      ),
       onTimeRate: 0.95,
       openingDue: due,
       totalPurchases: due,
@@ -977,28 +1133,36 @@ export async function upsertSupplierDb(input: UpsertSupplierInput): Promise<{
     },
   });
 
-  const snapshot = await getDashboardSnapshotDb(biz.id);
+  const snapshot = await getDashboardSnapshotDb(userId, biz.id);
   const dto = snapshot.suppliers.find((s) => s.id === created.id)!;
   return { supplier: dto, snapshot };
 }
 
-export async function createQuoteRequestDb(input: {
-  businessId?: string;
-  title: string;
-  productId: string;
-  quantity: number;
-  dueDays: number;
-}): Promise<{ quote: QuoteRequestDTO; snapshot: DashboardSnapshot }> {
-  const prisma = getPrisma();
-  const biz = input.businessId
-    ? await prisma.business.findUnique({ where: { id: input.businessId } })
-    : await prisma.business.findFirst({ orderBy: { createdAt: "asc" } });
-  if (!biz) throw new Error("Business not found.");
-
-  if (!input.title.trim()) throw new Error("Request title is required.");
-  if (!Number.isFinite(input.quantity) || input.quantity <= 0) {
-    throw new Error("Quantity must be greater than zero.");
+export async function createQuoteRequestDb(
+  userId: string,
+  input: {
+    businessId?: string;
+    title: string;
+    productId: string;
+    quantity: number;
+    dueDays: number;
   }
+): Promise<{ quote: QuoteRequestDTO; snapshot: DashboardSnapshot }> {
+  const prisma = getPrisma();
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(
+    userId,
+    input.businessId
+  );
+
+  if (!input.title.trim()) throw new AppError("Request title is required.", 400);
+  if (!Number.isFinite(input.quantity) || input.quantity <= 0) {
+    throw new AppError("Quantity must be greater than zero.", 400);
+  }
+
+  const product = await prisma.product.findFirst({
+    where: { id: input.productId, businessId: biz.id },
+  });
+  if (!product) throw new AppError("Selected product not found.", 404);
 
   const existing = await prisma.quoteRequest.findMany({
     where: { businessId: biz.id },
@@ -1014,39 +1178,55 @@ export async function createQuoteRequestDb(input: {
       businessId: biz.id,
       number: `RFQ-${maxNum + 1}`,
       title: input.title.trim(),
-      productId: input.productId,
+      productId: product.id,
       quantity: roundQty(input.quantity),
       dueDays: Math.max(1, Math.round(input.dueDays || 5)),
       status: "OPEN",
     },
   });
 
-  const snapshot = await getDashboardSnapshotDb(biz.id);
+  const snapshot = await getDashboardSnapshotDb(userId, biz.id);
   const quote = snapshot.quoteRequests.find((q) => q.id === created.id)!;
   return { quote, snapshot };
 }
 
-export async function addQuoteBidDb(input: {
-  businessId?: string;
-  quoteId: string;
-  supplierId: string;
-  unitPrice: number;
-  leadDays: number;
-  note?: string | null;
-  substituteOf?: string | null;
-}): Promise<DashboardSnapshot> {
+export async function addQuoteBidDb(
+  userId: string,
+  input: {
+    businessId?: string;
+    quoteId: string;
+    supplierId: string;
+    unitPrice: number;
+    leadDays: number;
+    note?: string | null;
+    substituteOf?: string | null;
+  }
+): Promise<DashboardSnapshot> {
   const prisma = getPrisma();
-  const quote = await prisma.quoteRequest.findUnique({ where: { id: input.quoteId } });
-  if (!quote) throw new Error("Quote request not found.");
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(
+    userId,
+    input.businessId
+  );
+
+  const [quote, supplier] = await Promise.all([
+    prisma.quoteRequest.findFirst({
+      where: { id: input.quoteId, businessId: biz.id },
+    }),
+    prisma.supplier.findFirst({
+      where: { id: input.supplierId, businessId: biz.id },
+    }),
+  ]);
+  if (!quote) throw new AppError("Quote request not found.", 404);
+  if (!supplier) throw new AppError("Supplier not found.", 404);
   if (!Number.isFinite(input.unitPrice) || input.unitPrice <= 0) {
-    throw new Error("Quoted unit price must be above zero.");
+    throw new AppError("Quoted unit price must be above zero.", 400);
   }
 
   await prisma.quoteBid.upsert({
     where: {
       quoteId_supplierId: {
         quoteId: quote.id,
-        supplierId: input.supplierId,
+        supplierId: supplier.id,
       },
     },
     update: {
@@ -1057,7 +1237,7 @@ export async function addQuoteBidDb(input: {
     },
     create: {
       quoteId: quote.id,
-      supplierId: input.supplierId,
+      supplierId: supplier.id,
       unitPrice: roundMoney(input.unitPrice),
       leadDays: Math.max(1, Math.round(input.leadDays || 1)),
       note: input.note?.trim() || "Quoted directly.",
@@ -1065,17 +1245,34 @@ export async function addQuoteBidDb(input: {
     },
   });
 
-  return getDashboardSnapshotDb(quote.businessId);
+  return getDashboardSnapshotDb(userId, biz.id);
 }
 
-export async function awardQuoteBidDb(input: {
-  businessId?: string;
-  quoteId: string;
-  supplierId: string | null;
-}): Promise<DashboardSnapshot> {
+export async function awardQuoteBidDb(
+  userId: string,
+  input: {
+    businessId?: string;
+    quoteId: string;
+    supplierId: string | null;
+  }
+): Promise<DashboardSnapshot> {
   const prisma = getPrisma();
-  const quote = await prisma.quoteRequest.findUnique({ where: { id: input.quoteId } });
-  if (!quote) throw new Error("Quote request not found.");
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(
+    userId,
+    input.businessId
+  );
+
+  const quote = await prisma.quoteRequest.findFirst({
+    where: { id: input.quoteId, businessId: biz.id },
+  });
+  if (!quote) throw new AppError("Quote request not found.", 404);
+
+  if (input.supplierId) {
+    const supplier = await prisma.supplier.findFirst({
+      where: { id: input.supplierId, businessId: biz.id },
+    });
+    if (!supplier) throw new AppError("Selected supplier not found.", 404);
+  }
 
   await prisma.quoteRequest.update({
     where: { id: quote.id },
@@ -1084,43 +1281,175 @@ export async function awardQuoteBidDb(input: {
       : { status: "OPEN", awardedSupplierId: null },
   });
 
-  return getDashboardSnapshotDb(quote.businessId);
+  return getDashboardSnapshotDb(userId, biz.id);
 }
 
-export async function onboardShopDb(input: {
-  businessId?: string;
-  shopName: string;
-  ownerName: string;
-  businessType: string;
-  aiConsentAccepted: boolean;
-  openingStock: Array<{
-    name: string;
-    unit: string;
-    currentStock: number;
-    lowStockThreshold?: number;
-  }>;
-  openingSuppliers: Array<{
-    name: string;
-    phone?: string;
-    existingDue: number;
-  }>;
-}): Promise<DashboardSnapshot> {
+export async function onboardShopDb(
+  userId: string,
+  input: {
+    businessId?: string;
+    shopName: string;
+    ownerName: string;
+    businessType: string;
+    aiConsentAccepted: boolean;
+    openingStock: Array<{
+      name: string;
+      unit: string;
+      currentStock: number;
+      lowStockThreshold?: number;
+    }>;
+    openingSuppliers: Array<{
+      name: string;
+      phone?: string;
+      existingDue: number;
+    }>;
+  }
+): Promise<DashboardSnapshot> {
   const prisma = getPrisma();
-  const biz = input.businessId
-    ? await prisma.business.findUnique({ where: { id: input.businessId } })
-    : await prisma.business.findFirst({ orderBy: { createdAt: "asc" } });
-  if (!biz) throw new Error("Business not found.");
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(
+    userId,
+    input.businessId
+  );
 
-  await prisma.business.update({
-    where: { id: biz.id },
-    data: {
-      name: input.shopName.trim() || biz.name,
-      ownerName: input.ownerName.trim() || biz.ownerName,
-      businessType: input.businessType || biz.businessType,
-      onboardingCompleted: true,
-      ...(input.aiConsentAccepted ? { aiConsentAcceptedAt: new Date() } : {}),
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.business.update({
+      where: { id: biz.id },
+      data: {
+        name: input.shopName.trim() || biz.name,
+        ownerName: input.ownerName.trim() || biz.ownerName,
+        businessType: input.businessType || biz.businessType,
+        onboardingCompleted: true,
+        ...(input.aiConsentAccepted ? { aiConsentAcceptedAt: new Date() } : {}),
+      },
+    });
+
+    for (const item of input.openingStock) {
+      const name = item.name.trim();
+      if (!name || !Number.isFinite(item.currentStock) || item.currentStock < 0) {
+        continue;
+      }
+      const existing = await tx.product.findFirst({
+        where: {
+          businessId: biz.id,
+          name: { equals: name, mode: "insensitive" },
+        },
+      });
+      if (existing) {
+        const delta = roundQty(item.currentStock - num(existing.currentStock));
+        await tx.product.update({
+          where: { id: existing.id },
+          data: {
+            currentStock: roundQty(item.currentStock),
+            ...(item.lowStockThreshold !== undefined
+              ? { lowStockThreshold: roundQty(Math.max(0, item.lowStockThreshold)) }
+              : {}),
+          },
+        });
+        if (delta !== 0) {
+          await tx.inventoryMovement.create({
+            data: {
+              businessId: biz.id,
+              productId: existing.id,
+              deltaQuantity: delta,
+              balanceAfter: roundQty(item.currentStock),
+              movementType: "MANUAL_ADJUSTMENT",
+              note: "Opening stock onboarding update",
+            },
+          });
+        }
+      } else {
+        const createdProd = await tx.product.create({
+          data: {
+            businessId: biz.id,
+            name,
+            category: "Opening Stock",
+            unit: item.unit || "packet",
+            currentStock: roundQty(item.currentStock),
+            lowStockThreshold: roundQty(Math.max(0, item.lowStockThreshold ?? 5)),
+          },
+        });
+        await tx.inventoryMovement.create({
+          data: {
+            businessId: biz.id,
+            productId: createdProd.id,
+            deltaQuantity: roundQty(item.currentStock),
+            balanceAfter: roundQty(item.currentStock),
+            movementType: "OPENING_STOCK",
+            note: "Opening stock onboarding",
+          },
+        });
+      }
+    }
+
+    for (const sup of input.openingSuppliers) {
+      const name = sup.name.trim();
+      if (!name || !Number.isFinite(sup.existingDue) || sup.existingDue < 0) {
+        continue;
+      }
+      const due = roundMoney(Math.max(0, sup.existingDue));
+      const existing = await tx.supplier.findFirst({
+        where: {
+          businessId: biz.id,
+          name: { equals: name, mode: "insensitive" },
+        },
+      });
+      if (existing) {
+        await tx.supplier.update({
+          where: { id: existing.id },
+          data: {
+            openingDue: due,
+            currentDue: roundMoney(num(existing.currentDue) + due),
+          },
+        });
+      } else {
+        const cleanPhone = sup.phone?.trim() || null;
+        await tx.supplier.create({
+          data: {
+            businessId: biz.id,
+            name,
+            role: "Owner",
+            phone: cleanPhone,
+            whatsapp: cleanPhone ? cleanPhone.replace(/\D/g, "") : null,
+            openingDue: due,
+            totalPurchases: due,
+            totalPaid: 0,
+            currentDue: due,
+            nextDueDate: due > 0 ? new Date(Date.now() + 2 * 86400000) : null,
+          },
+        });
+      }
+    }
   });
 
-  return getDashboardSnapshotDb(biz.id);
+  return getDashboardSnapshotDb(userId, biz.id);
+}
+
+export async function recordPilotRejectionDb(
+  userId: string,
+  input: {
+    businessId?: string;
+    inputMode: InputSourceType;
+    intentType: string;
+    durationMs?: number | null;
+  }
+): Promise<void> {
+  const prisma = getPrisma();
+  const { activeBizRow: biz } = await resolveOwnedBusinessDb(
+    userId,
+    input.businessId
+  );
+
+  await prisma.pilotMetricEvent.create({
+    data: {
+      businessId: biz.id,
+      sessionId: `sess_${Date.now()}`,
+      inputMode: input.inputMode,
+      intentType: input.intentType,
+      aiGenerated: true,
+      confirmedWithoutEdit: false,
+      editedFields: [],
+      wasRejected: true,
+      durationMs: input.durationMs ?? null,
+    },
+  });
 }

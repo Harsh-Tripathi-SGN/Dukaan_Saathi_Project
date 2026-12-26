@@ -328,3 +328,28 @@ model PilotMetricEvent {
   @@index([businessId, createdAt])
   @@map("pilot_metric_events")
 }
+
+model RateLimitBucket {
+  id        String   @id
+  count     Int      @default(1)
+  resetAt   DateTime @map("reset_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([resetAt])
+  @@map("rate_limit_buckets")
+}
+
+model SecurityAuditLog {
+  id         String   @id @default(cuid())
+  userId     String?  @map("user_id")
+  businessId String?  @map("business_id")
+  eventType  String   @map("event_type")
+  ipAddress  String?  @map("ip_address")
+  metadata   Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@index([businessId, createdAt])
+  @@index([eventType, createdAt])
+  @@map("security_audit_logs")
+}

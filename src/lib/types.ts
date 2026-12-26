@@ -18,7 +18,7 @@ export type AliasTargetType = "PRODUCT" | "SUPPLIER";
 
 export interface BusinessDTO {
   id: string;
-  ownerUserId: string;
+  ownerUserId?: string;
   name: string;
   ownerName: string;
   businessType: string;

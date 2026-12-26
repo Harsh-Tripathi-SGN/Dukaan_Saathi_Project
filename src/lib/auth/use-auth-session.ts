@@ -3,17 +3,26 @@
 import { useEffect, useState } from "react";
 import {
   getAuthSession,
+  hasLoadedSession,
+  refreshAuthSession,
   subscribeAuth,
   type AuthSession,
 } from "./client";
 
-export function useAuthSession(): AuthSession | null {
-  const [session, setSession] = useState<AuthSession | null>(null);
+export function useAuthSession(
+  initialSession?: AuthSession | null
+): AuthSession | null {
+  const [session, setSession] = useState<AuthSession | null>(
+    () => getAuthSession() ?? initialSession ?? null
+  );
 
   useEffect(() => {
-    setSession(getAuthSession());
-    return subscribeAuth(() => setSession(getAuthSession()));
-  }, []);
+    const unsub = subscribeAuth(() => setSession(getAuthSession()));
+    if (!hasLoadedSession() && !initialSession) {
+      void refreshAuthSession();
+    }
+    return unsub;
+  }, [initialSession]);
 
   return session;
 }

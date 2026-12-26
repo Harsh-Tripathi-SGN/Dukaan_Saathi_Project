@@ -1,140 +1,87 @@
 export type AuthSession = {
+  userId?: string;
   email: string;
   ownerName: string;
   shopName: string;
-  source: "supabase" | "local";
+  source?: "supabase";
 };
 
-const SESSION_KEY = "dukaan-saathi.session";
-const ACCOUNTS_KEY = "dukaan-saathi.accounts";
 export const AUTH_EVENT = "dukaan-saathi-auth";
 
-type LocalAccount = {
-  email: string;
-  ownerName: string;
-  shopName: string;
-  passwordHash: string;
-};
+let currentSession: AuthSession | null = null;
+let sessionFetchedOnce = false;
 
 function emitAuthChange() {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event(AUTH_EVENT));
 }
 
-export function getAuthSession(): AuthSession | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as AuthSession;
-    if (!parsed?.email) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function writeSession(session: AuthSession | null) {
-  if (typeof window === "undefined") return;
-  if (session) window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  else window.localStorage.removeItem(SESSION_KEY);
+export function hydrateAuthSession(session: AuthSession | null) {
+  currentSession = session;
+  sessionFetchedOnce = true;
   emitAuthChange();
 }
 
-function readAccounts(): LocalAccount[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(ACCOUNTS_KEY);
-    return raw ? (JSON.parse(raw) as LocalAccount[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeAccounts(accounts: LocalAccount[]) {
-  window.localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-}
-
-async function hashPassword(password: string): Promise<string> {
-  const data = new TextEncoder().encode(`dukaan-saathi:${password}`);
-  const buf = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+export function getAuthSession(): AuthSession | null {
+  return currentSession;
 }
 
 export function subscribeAuth(listener: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
   const handler = () => listener();
   window.addEventListener(AUTH_EVENT, handler);
-  window.addEventListener("storage", handler);
   return () => {
     window.removeEventListener(AUTH_EVENT, handler);
-    window.removeEventListener("storage", handler);
   };
 }
 
-function friendlyAuthError(message: string): string {
-  const lower = message.toLowerCase();
-  if (lower.includes("invalid login") || lower.includes("invalid credentials")) {
-    return "Email or password is incorrect.";
+export async function refreshAuthSession(): Promise<AuthSession | null> {
+  if (typeof window === "undefined") return currentSession;
+  try {
+    const res = await fetch("/api/auth/session", { cache: "no-store" });
+    if (!res.ok) return currentSession;
+    const data = (await res.json()) as { session?: AuthSession | null };
+    currentSession = data.session ?? null;
+    sessionFetchedOnce = true;
+    emitAuthChange();
+    return currentSession;
+  } catch {
+    return currentSession;
   }
-  if (lower.includes("already registered") || lower.includes("already been registered")) {
-    return "This email already has an account. Log in instead.";
-  }
-  if (lower.includes("password")) {
-    return "Password must be at least 6 characters.";
-  }
-  if (lower.includes("email")) {
-    return "Enter a valid email address.";
-  }
-  return message;
+}
+
+export function hasLoadedSession(): boolean {
+  return sessionFetchedOnce;
 }
 
 export async function signInWithPassword(input: {
   email: string;
   password: string;
-}): Promise<{ session: AuthSession } | { needsEmailConfirm: true; email: string } | { error: string }> {
-  const email = input.email.trim().toLowerCase();
-  const password = input.password;
-  if (!email || !password) return { error: "Enter both email and password." };
-
-  const { getBrowserSupabase } = await import("../supabase/browser");
-  const supabase = getBrowserSupabase();
-  if (supabase) {
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (!error && data.user) {
-      const session: AuthSession = {
-        email: data.user.email || email,
-        ownerName:
-          (data.user.user_metadata?.ownerName as string | undefined)?.trim() ||
-          email.split("@")[0],
-        shopName:
-          (data.user.user_metadata?.shopName as string | undefined)?.trim() ||
-          "My Shop",
-        source: "supabase",
-      };
-      writeSession(session);
-      return { session };
+  captchaToken?: string;
+  website?: string;
+}): Promise<
+  | { session: AuthSession }
+  | { needsEmailConfirm: true; email: string }
+  | { error: string }
+> {
+  try {
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      session?: AuthSession;
+      error?: string;
+    };
+    if (!res.ok || !data.session) {
+      return { error: data.error || "Email or password is incorrect." };
     }
-    if (error && !/fetch|network|failed to fetch/i.test(error.message)) {
-      return { error: friendlyAuthError(error.message) };
-    }
+    hydrateAuthSession(data.session);
+    return { session: data.session };
+  } catch {
+    return { error: "Could not reach authentication server. Please retry." };
   }
-
-  const accounts = readAccounts();
-  const match = accounts.find((a) => a.email === email);
-  if (!match) return { error: "Email or password is incorrect." };
-  const hash = await hashPassword(password);
-  if (hash !== match.passwordHash) return { error: "Email or password is incorrect." };
-  const session: AuthSession = {
-    email: match.email,
-    ownerName: match.ownerName,
-    shopName: match.shopName,
-    source: "local",
-  };
-  writeSession(session);
-  return { session };
 }
 
 export async function signUpWithPassword(input: {
@@ -142,64 +89,128 @@ export async function signUpWithPassword(input: {
   password: string;
   ownerName: string;
   shopName: string;
-}): Promise<{ session: AuthSession } | { needsEmailConfirm: true; email: string } | { error: string }> {
-  const email = input.email.trim().toLowerCase();
-  const ownerName = input.ownerName.trim();
-  const shopName = input.shopName.trim();
-  const password = input.password;
-
-  if (!ownerName) return { error: "Enter the shop owner's name." };
-  if (!shopName) return { error: "Enter your shop name." };
-  if (!email) return { error: "Enter a valid email address." };
-  if (password.length < 6) return { error: "Password must be at least 6 characters." };
-
-  const { getBrowserSupabase } = await import("../supabase/browser");
-  const supabase = getBrowserSupabase();
-  if (supabase) {
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: { ownerName, shopName },
-      },
+  aiConsent: boolean;
+  ageConfirmed: boolean;
+  captchaToken?: string;
+  website?: string;
+}): Promise<
+  | { session: AuthSession }
+  | { needsEmailConfirm: true; email: string; message?: string }
+  | { error: string }
+> {
+  try {
+    const res = await fetch("/api/auth/signup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
     });
-    if (!error && data.user) {
-      if (!data.session) {
-        return { needsEmailConfirm: true, email };
-      }
-      const session: AuthSession = {
-        email: data.user.email || email,
-        ownerName,
-        shopName,
-        source: "supabase",
+    const data = (await res.json().catch(() => ({}))) as {
+      session?: AuthSession;
+      needsEmailConfirm?: boolean;
+      email?: string;
+      message?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      return { error: data.error || "Unable to create account." };
+    }
+    if (data.needsEmailConfirm) {
+      return {
+        needsEmailConfirm: true,
+        email: data.email || input.email.trim().toLowerCase(),
+        message: data.message,
       };
-      writeSession(session);
-      return { session };
     }
-    if (error && !/fetch|network|failed to fetch/i.test(error.message)) {
-      return { error: friendlyAuthError(error.message) };
+    if (data.session) {
+      hydrateAuthSession(data.session);
+      return { session: data.session };
     }
+    return { error: "Unable to complete sign up." };
+  } catch {
+    return { error: "Could not reach authentication server. Please retry." };
   }
+}
 
-  const accounts = readAccounts();
-  if (accounts.some((a) => a.email === email)) {
-    return { error: "This email already has an account. Log in instead." };
+export async function requestPasswordReset(input: {
+  email: string;
+  captchaToken?: string;
+  website?: string;
+}): Promise<{ ok: true; message: string } | { error: string }> {
+  try {
+    const res = await fetch("/api/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      message?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      return { error: data.error || "Unable to request password reset." };
+    }
+    return {
+      ok: true,
+      message:
+        data.message ||
+        "If an account exists for that email, we sent a password reset link.",
+    };
+  } catch {
+    return { error: "Could not reach authentication server. Please retry." };
   }
-  const passwordHash = await hashPassword(password);
-  accounts.push({ email, ownerName, shopName, passwordHash });
-  writeAccounts(accounts);
-  const session: AuthSession = { email, ownerName, shopName, source: "local" };
-  writeSession(session);
-  return { session };
+}
+
+export async function updatePassword(
+  password: string
+): Promise<{ ok: true } | { error: string }> {
+  try {
+    const res = await fetch("/api/auth/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok) {
+      return { error: data.error || "Unable to update password." };
+    }
+    return { ok: true };
+  } catch {
+    return { error: "Could not reach authentication server. Please retry." };
+  }
+}
+
+export async function deleteAccount(): Promise<
+  { ok: true } | { error: string }
+> {
+  try {
+    const res = await fetch("/api/account", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmText: "DELETE" }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok) {
+      return { error: data.error || "Unable to delete account." };
+    }
+    hydrateAuthSession(null);
+    return { ok: true };
+  } catch {
+    return { error: "Could not reach server. Please retry." };
+  }
 }
 
 export async function signOut(): Promise<void> {
-  const { getBrowserSupabase } = await import("../supabase/browser");
-  const supabase = getBrowserSupabase();
   try {
-    await supabase?.auth.signOut();
+    await fetch("/api/auth/logout", { method: "POST" });
   } catch {
-    // Local session still clears below.
+    // Still clear client memory below
   }
-  writeSession(null);
+  hydrateAuthSession(null);
 }

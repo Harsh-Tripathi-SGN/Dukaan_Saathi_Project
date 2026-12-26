@@ -2,17 +2,23 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
 import {
   AlertCircle,
+  CheckCircle2,
   Eye,
   EyeOff,
   Loader2,
   Mail,
   ShieldCheck,
 } from "lucide-react";
-import { signInWithPassword, signUpWithPassword } from "@/lib/auth/client";
+import {
+  requestPasswordReset,
+  signInWithPassword,
+  signUpWithPassword,
+  updatePassword,
+} from "@/lib/auth/client";
+import { TurnstileWidget } from "./TurnstileWidget";
 
 function AuthMesh() {
   return (
@@ -45,6 +51,20 @@ function AuthBrand({ inverse = false }: { inverse?: boolean }) {
         </small>
       </span>
     </Link>
+  );
+}
+
+function AuthLegalFooter() {
+  return (
+    <p className="mt-4 text-center text-[12px] text-[var(--ink-muted)]">
+      <Link href="/privacy" className="underline underline-offset-4 hover:text-[var(--ink)]">
+        Privacy Policy
+      </Link>{" "}
+      ·{" "}
+      <Link href="/terms" className="underline underline-offset-4 hover:text-[var(--ink)]">
+        Terms of Service
+      </Link>
+    </p>
   );
 }
 
@@ -89,6 +109,7 @@ function PasswordField({
         autoComplete={autoComplete}
         placeholder={placeholder}
         className={`${inputClass} pr-12`}
+        required
       />
       <button
         type="button"
@@ -102,18 +123,24 @@ function PasswordField({
   );
 }
 
-function AuthHero({ mode }: { mode: "login" | "signup" }) {
+function AuthHero({ mode }: { mode: "login" | "signup" | "reset" }) {
   return (
     <aside className="relative hidden overflow-hidden md:flex md:min-h-screen md:flex-col md:justify-between md:bg-[var(--hero-obsidian)] md:p-10 md:text-[var(--hero-obsidian-ink)]">
       <AuthBrand inverse />
       <div className="max-w-md">
         <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#e87a64]">
-          {mode === "login" ? "Welcome back" : "Open your shop OS"}
+          {mode === "login"
+            ? "Welcome back"
+            : mode === "signup"
+            ? "Open your shop OS"
+            : "Account recovery"}
         </p>
         <h1 className="mt-3 text-[36px] font-bold leading-[1.1] tracking-tight">
           {mode === "login"
             ? "Pick up where you left off."
-            : "A better way to manage your dukaan."}
+            : mode === "signup"
+            ? "A better way to manage your dukaan."
+            : "Secure access to your dukaan."}
         </h1>
         <p className="mt-4 text-[15px] font-medium leading-relaxed opacity-75">
           {mode === "login"
@@ -149,7 +176,13 @@ function AuthHero({ mode }: { mode: "login" | "signup" }) {
   );
 }
 
-function CheckEmailCard({ email }: { email: string }) {
+function CheckEmailCard({
+  email,
+  message,
+}: {
+  email: string;
+  message?: string;
+}) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
@@ -161,8 +194,12 @@ function CheckEmailCard({ email }: { email: string }) {
       </span>
       <h2 className="mt-4 text-[24px] font-bold tracking-tight">Check your inbox</h2>
       <p className="mt-2 text-[14px] font-medium text-[var(--ink-muted)]">
-        We sent a confirmation link to <strong className="text-[var(--ink)]">{email}</strong>.
-        Open it, then come back and log in.
+        {message || (
+          <>
+            If <strong className="text-[var(--ink)]">{email}</strong> isn&apos;t registered yet,
+            check your inbox for a confirmation link.
+          </>
+        )}
       </p>
       <Link
         href="/login"
@@ -175,9 +212,10 @@ function CheckEmailCard({ email }: { email: string }) {
 }
 
 export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [honeypot, setHoneypot] = useState("");
+  const [captchaToken, setCaptchaToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -186,7 +224,12 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
     setError(null);
     setSaving(true);
     try {
-      const result = await signInWithPassword({ email, password });
+      const result = await signInWithPassword({
+        email,
+        password,
+        captchaToken: captchaToken || undefined,
+        website: honeypot || undefined,
+      });
       if ("error" in result) {
         setError(result.error);
         return;
@@ -198,8 +241,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
       if (onSuccess) {
         onSuccess();
       } else {
-        router.push("/");
-        router.refresh();
+        window.location.assign("/");
       }
     } finally {
       setSaving(false);
@@ -234,6 +276,17 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
             transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
             className="glass-card mt-6 space-y-4 p-5 md:p-7"
           >
+            <input
+              type="text"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              value={honeypot}
+              onChange={(e) => setHoneypot(e.target.value)}
+              className="hidden"
+              aria-hidden="true"
+            />
+
             <Field label="Email">
               <input
                 type="email"
@@ -253,6 +306,17 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
                 placeholder="Your password"
               />
             </Field>
+
+            <div className="flex justify-end">
+              <Link
+                href="/forgot-password"
+                className="text-[12.5px] font-semibold text-[var(--ink-muted)] underline-offset-4 hover:text-[var(--ink)] hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
+
+            <TurnstileWidget onTokenChange={setCaptchaToken} />
 
             {error && (
               <div className="flex items-center gap-2 rounded-2xl bg-[#c8553d]/12 px-3.5 py-2.5 text-[13px] font-semibold text-[#c8553d]">
@@ -284,6 +348,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
               Create an account
             </Link>
           </p>
+          <AuthLegalFooter />
         </div>
       </main>
     </div>
@@ -291,26 +356,39 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
 }
 
 export function SignupScreen() {
-  const router = useRouter();
   const [ownerName, setOwnerName] = useState("");
   const [shopName, setShopName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [aiConsent, setAiConsent] = useState(true);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [honeypot, setHoneypot] = useState("");
+  const [captchaToken, setCaptchaToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [pendingInfo, setPendingInfo] = useState<{
+    email: string;
+    message?: string;
+  } | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
     if (password !== confirm) {
       setError("Passwords do not match.");
       return;
     }
     if (!aiConsent) {
-      setError("Please accept the AI consent to continue.");
+      setError("Please accept the AI consent & terms notice to continue.");
+      return;
+    }
+    if (!ageConfirmed) {
+      setError("Please confirm that you are 18 or older to continue.");
       return;
     }
     setSaving(true);
@@ -320,17 +398,20 @@ export function SignupScreen() {
         password,
         ownerName,
         shopName,
+        aiConsent: true,
+        ageConfirmed: true,
+        captchaToken: captchaToken || undefined,
+        website: honeypot || undefined,
       });
       if ("error" in result) {
         setError(result.error);
         return;
       }
       if ("needsEmailConfirm" in result) {
-        setPendingEmail(result.email);
+        setPendingInfo({ email: result.email, message: result.message });
         return;
       }
-      router.push("/");
-      router.refresh();
+      window.location.assign("/");
     } finally {
       setSaving(false);
     }
@@ -347,8 +428,8 @@ export function SignupScreen() {
             <AuthBrand />
           </div>
 
-          {pendingEmail ? (
-            <CheckEmailCard email={pendingEmail} />
+          {pendingInfo ? (
+            <CheckEmailCard email={pendingInfo.email} message={pendingInfo.message} />
           ) : (
             <>
               <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#c8553d]">
@@ -368,6 +449,17 @@ export function SignupScreen() {
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="glass-card mt-6 space-y-4 p-5 md:p-7"
               >
+                <input
+                  type="text"
+                  name="website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                  className="hidden"
+                  aria-hidden="true"
+                />
+
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
                   <Field label="Owner Name">
                     <input
@@ -405,7 +497,7 @@ export function SignupScreen() {
                     value={password}
                     onChange={setPassword}
                     autoComplete="new-password"
-                    placeholder="At least 6 characters"
+                    placeholder="At least 8 characters"
                   />
                 </Field>
                 <Field label="Confirm Password">
@@ -427,10 +519,31 @@ export function SignupScreen() {
                   <span className="flex items-start gap-1.5">
                     <ShieldCheck className="h-4 w-4 shrink-0" />
                     <span>
-                      I understand AI helps interpret typed or spoken bills — never bank passwords, PINs, or Aadhaar.
+                      I understand AI helps interpret typed or spoken bills (never bank passwords,
+                      PINs, or Aadhaar) and agree to the{" "}
+                      <Link href="/privacy" className="font-bold underline">
+                        Privacy Policy
+                      </Link>{" "}
+                      and{" "}
+                      <Link href="/terms" className="font-bold underline">
+                        Terms
+                      </Link>
+                      .
                     </span>
                   </span>
                 </label>
+
+                <label className="flex items-center gap-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-track)] px-3 py-2.5 text-[12.5px] font-semibold text-[var(--ink)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ageConfirmed}
+                    onChange={(e) => setAgeConfirmed(e.target.checked)}
+                    required
+                  />
+                  <span>I confirm that I am 18+ years old.</span>
+                </label>
+
+                <TurnstileWidget onTokenChange={setCaptchaToken} />
 
                 {error && (
                   <div className="flex items-center gap-2 rounded-2xl bg-[#c8553d]/12 px-3.5 py-2.5 text-[13px] font-semibold text-[#c8553d]">
@@ -462,8 +575,223 @@ export function SignupScreen() {
                   Log in
                 </Link>
               </p>
+              <AuthLegalFooter />
             </>
           )}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export function ForgotPasswordScreen() {
+  const [email, setEmail] = useState("");
+  const [honeypot, setHoneypot] = useState("");
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sentMessage, setSentMessage] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      const result = await requestPasswordReset({
+        email,
+        captchaToken: captchaToken || undefined,
+        website: honeypot || undefined,
+      });
+      if ("error" in result) {
+        setError(result.error);
+        return;
+      }
+      setSentMessage(result.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="relative min-h-dvh md:grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+      <AuthMesh />
+      <AuthHero mode="reset" />
+
+      <main className="relative z-10 flex min-h-dvh flex-col justify-center pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))] md:px-12">
+        <div className="mx-auto w-full max-w-md">
+          <div className="mb-6 md:hidden">
+            <AuthBrand />
+          </div>
+
+          {sentMessage ? (
+            <CheckEmailCard email={email} message={sentMessage} />
+          ) : (
+            <>
+              <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#c8553d]">
+                Reset password
+              </p>
+              <h2 className="mt-1 text-[28px] font-bold tracking-tight md:text-[32px]">
+                Forgot your password?
+              </h2>
+              <p className="mt-1 text-[14px] font-medium text-[var(--ink-muted)]">
+                Enter your registered shop email and we&apos;ll send a single-use reset link.
+              </p>
+
+              <form onSubmit={handleSubmit} className="glass-card mt-6 space-y-4 p-5 md:p-7">
+                <input
+                  type="text"
+                  name="website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                  className="hidden"
+                  aria-hidden="true"
+                />
+                <Field label="Email">
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="email"
+                    placeholder="rajesh@shop.com"
+                    className={inputClass}
+                    required
+                  />
+                </Field>
+                <TurnstileWidget onTokenChange={setCaptchaToken} />
+
+                {error && (
+                  <div className="flex items-center gap-2 rounded-2xl bg-[#c8553d]/12 px-3.5 py-2.5 text-[13px] font-semibold text-[#c8553d]">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[var(--hero-obsidian)] px-5 text-[15px] font-semibold text-[var(--hero-obsidian-ink)] shadow-md disabled:opacity-50 cursor-pointer"
+                >
+                  {saving ? "Sending..." : "Send reset link"}
+                </button>
+              </form>
+            </>
+          )}
+
+          <p className="mt-5 text-center text-[14px] font-medium text-[var(--ink-muted)]">
+            Remembered it?{" "}
+            <Link href="/login" className="font-bold text-[var(--ink)] underline-offset-4 hover:underline">
+              Back to login
+            </Link>
+          </p>
+          <AuthLegalFooter />
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export function ResetPasswordScreen() {
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+    if (password !== confirm) {
+      setError("Passwords do not match.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await updatePassword(password);
+      if ("error" in result) {
+        setError(result.error);
+        return;
+      }
+      setDone(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="relative min-h-dvh md:grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+      <AuthMesh />
+      <AuthHero mode="reset" />
+
+      <main className="relative z-10 flex min-h-dvh flex-col justify-center pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))] md:px-12">
+        <div className="mx-auto w-full max-w-md">
+          <div className="mb-6 md:hidden">
+            <AuthBrand />
+          </div>
+
+          {done ? (
+            <div className="glass-card p-6 md:p-8 space-y-4">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2f7a53]/15 text-[#2f7a53]">
+                <CheckCircle2 className="h-6 w-6" />
+              </span>
+              <h2 className="text-[24px] font-bold tracking-tight">Password updated</h2>
+              <p className="text-[14px] text-[var(--ink-muted)]">
+                Your new password is saved. You can open your shop dashboard now.
+              </p>
+              <Link
+                href="/"
+                className="inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-[var(--hero-obsidian)] px-5 text-[15px] font-semibold text-[var(--hero-obsidian-ink)]"
+              >
+                Open Dukaan Saathi
+              </Link>
+            </div>
+          ) : (
+            <>
+              <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#c8553d]">
+                Choose new password
+              </p>
+              <h2 className="mt-1 text-[28px] font-bold tracking-tight md:text-[32px]">
+                Set a new password.
+              </h2>
+              <form onSubmit={handleSubmit} className="glass-card mt-6 space-y-4 p-5 md:p-7">
+                <Field label="New Password">
+                  <PasswordField
+                    value={password}
+                    onChange={setPassword}
+                    autoComplete="new-password"
+                    placeholder="At least 8 characters"
+                  />
+                </Field>
+                <Field label="Confirm Password">
+                  <PasswordField
+                    value={confirm}
+                    onChange={setConfirm}
+                    autoComplete="new-password"
+                    placeholder="Repeat password"
+                  />
+                </Field>
+                {error && (
+                  <div className="flex items-center gap-2 rounded-2xl bg-[#c8553d]/12 px-3.5 py-2.5 text-[13px] font-semibold text-[#c8553d]">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[var(--hero-obsidian)] px-5 text-[15px] font-semibold text-[var(--hero-obsidian-ink)] shadow-md disabled:opacity-50 cursor-pointer"
+                >
+                  {saving ? "Saving..." : "Update password"}
+                </button>
+              </form>
+            </>
+          )}
+          <AuthLegalFooter />
         </div>
       </main>
     </div>
