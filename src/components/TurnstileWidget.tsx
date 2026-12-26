@@ -15,6 +15,7 @@ declare global {
           theme?: "light" | "dark" | "auto";
         }
       ) => string;
+      reset: (id: string) => void;
       remove: (id: string) => void;
     };
   }
@@ -22,8 +23,10 @@ declare global {
 
 export function TurnstileWidget({
   onTokenChange,
+  resetKey = 0,
 }: {
   onTokenChange: (token: string) => void;
+  resetKey?: number;
 }) {
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -73,6 +76,13 @@ export function TurnstileWidget({
       }
     };
   }, [siteKey, onTokenChange]);
+
+  useEffect(() => {
+    if (resetKey > 0 && widgetIdRef.current && window.turnstile) {
+      onTokenChange("");
+      window.turnstile.reset(widgetIdRef.current);
+    }
+  }, [resetKey, onTokenChange]);
 
   if (!siteKey) return null;
   return <div ref={containerRef} className="flex justify-center py-1" />;

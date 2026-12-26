@@ -4,7 +4,6 @@ import {
   assertJsonContentType,
   assertSameOrigin,
   getTrustedClientIp,
-  verifyTurnstileIfEnabled,
 } from "@/lib/security/guard";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { logSecurityEvent } from "@/lib/security/audit-log";
@@ -35,8 +34,6 @@ export async function POST(req: NextRequest) {
       windowMs: 60 * 60 * 1000,
     });
 
-    await verifyTurnstileIfEnabled(parsed.captchaToken, ip);
-
     const supabase = await createSupabaseServerClient();
     if (!supabase) {
       throw new AppError("Authentication service is not configured.", 503);
@@ -46,6 +43,7 @@ export async function POST(req: NextRequest) {
     await supabase.auth
       .resetPasswordForEmail(email, {
         redirectTo: `${redirectOrigin}/auth/callback?next=/reset-password`,
+        ...(parsed.captchaToken ? { captchaToken: parsed.captchaToken } : {}),
       })
       .catch(() => null);
 

@@ -216,6 +216,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
   const [password, setPassword] = useState("");
   const [honeypot, setHoneypot] = useState("");
   const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -232,6 +233,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
       });
       if ("error" in result) {
         setError(result.error);
+        setCaptchaResetKey((k) => k + 1);
         return;
       }
       if ("needsEmailConfirm" in result) {
@@ -316,7 +318,10 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void } = {}) {
               </Link>
             </div>
 
-            <TurnstileWidget onTokenChange={setCaptchaToken} />
+            <TurnstileWidget
+              onTokenChange={setCaptchaToken}
+              resetKey={captchaResetKey}
+            />
 
             {error && (
               <div className="flex items-center gap-2 rounded-2xl bg-[#c8553d]/12 px-3.5 py-2.5 text-[13px] font-semibold text-[#c8553d]">
@@ -365,6 +370,7 @@ export function SignupScreen() {
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [honeypot, setHoneypot] = useState("");
   const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [pendingInfo, setPendingInfo] = useState<{
@@ -405,6 +411,7 @@ export function SignupScreen() {
       });
       if ("error" in result) {
         setError(result.error);
+        setCaptchaResetKey((k) => k + 1);
         return;
       }
       if ("needsEmailConfirm" in result) {
@@ -543,7 +550,10 @@ export function SignupScreen() {
                   <span>I confirm that I am 18+ years old.</span>
                 </label>
 
-                <TurnstileWidget onTokenChange={setCaptchaToken} />
+                <TurnstileWidget
+              onTokenChange={setCaptchaToken}
+              resetKey={captchaResetKey}
+            />
 
                 {error && (
                   <div className="flex items-center gap-2 rounded-2xl bg-[#c8553d]/12 px-3.5 py-2.5 text-[13px] font-semibold text-[#c8553d]">
@@ -588,6 +598,7 @@ export function ForgotPasswordScreen() {
   const [email, setEmail] = useState("");
   const [honeypot, setHoneypot] = useState("");
   const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentMessage, setSentMessage] = useState<string | null>(null);
@@ -604,6 +615,7 @@ export function ForgotPasswordScreen() {
       });
       if ("error" in result) {
         setError(result.error);
+        setCaptchaResetKey((k) => k + 1);
         return;
       }
       setSentMessage(result.message);
@@ -659,7 +671,10 @@ export function ForgotPasswordScreen() {
                     required
                   />
                 </Field>
-                <TurnstileWidget onTokenChange={setCaptchaToken} />
+                <TurnstileWidget
+              onTokenChange={setCaptchaToken}
+              resetKey={captchaResetKey}
+            />
 
                 {error && (
                   <div className="flex items-center gap-2 rounded-2xl bg-[#c8553d]/12 px-3.5 py-2.5 text-[13px] font-semibold text-[#c8553d]">

@@ -4,7 +4,6 @@ import {
   assertJsonContentType,
   assertSameOrigin,
   getTrustedClientIp,
-  verifyTurnstileIfEnabled,
 } from "@/lib/security/guard";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { logSecurityEvent } from "@/lib/security/audit-log";
@@ -31,16 +30,14 @@ export async function POST(req: NextRequest) {
 
     await enforceRateLimit({
       key: `auth:signup:ip:${ip}`,
-      limit: 8,
+      limit: 10,
       windowMs: 60 * 60 * 1000,
     });
     await enforceRateLimit({
       key: `auth:signup:email:${hashForRateLimit(email)}`,
-      limit: 4,
+      limit: 6,
       windowMs: 60 * 60 * 1000,
     });
-
-    await verifyTurnstileIfEnabled(parsed.captchaToken, ip);
 
     const supabase = await createSupabaseServerClient();
     if (!supabase) {
@@ -49,6 +46,7 @@ export async function POST(req: NextRequest) {
 
     const redirectOrigin = resolveTrustedRedirectOrigin(req);
 
+    // Forward the single-use Turnstile token directly to Supabase Auth so it isn't consumed twice
     const { data, error } = await supabase.auth.signUp({
       email,
       password: parsed.password,
@@ -58,6 +56,7 @@ export async function POST(req: NextRequest) {
           shopName: parsed.shopName,
         },
         emailRedirectTo: `${redirectOrigin}/auth/callback`,
+        ...(parsed.captchaToken ? { captchaToken: parsed.captchaToken } : {}),
       },
     });
 

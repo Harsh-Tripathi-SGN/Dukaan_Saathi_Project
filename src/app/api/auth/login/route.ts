@@ -4,7 +4,6 @@ import {
   assertJsonContentType,
   assertSameOrigin,
   getTrustedClientIp,
-  verifyTurnstileIfEnabled,
 } from "@/lib/security/guard";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { logSecurityEvent } from "@/lib/security/audit-log";
@@ -36,16 +35,18 @@ export async function POST(req: NextRequest) {
       windowMs: 15 * 60 * 1000,
     });
 
-    await verifyTurnstileIfEnabled(parsed.captchaToken, ip);
-
     const supabase = await createSupabaseServerClient();
     if (!supabase) {
       throw new AppError("Authentication service is not configured.", 503);
     }
 
+    // Forward the single-use Turnstile token directly to Supabase Auth so it isn't consumed twice
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password: parsed.password,
+      options: parsed.captchaToken
+        ? { captchaToken: parsed.captchaToken }
+        : undefined,
     });
 
     if (error || !data.user) {

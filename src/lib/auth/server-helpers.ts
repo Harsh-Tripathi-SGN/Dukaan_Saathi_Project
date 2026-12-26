@@ -87,6 +87,12 @@ export function mapAuthError(rawMessage: string): AppError {
   if (lower.includes("password")) {
     return new AppError("Password must be at least 8 characters.", 400);
   }
+  if (lower.includes("captcha")) {
+    return new AppError(
+      "Human verification expired or failed. Please wait for the check and try again.",
+      400
+    );
+  }
   if (lower.includes("rate limit") || lower.includes("too many")) {
     return new AppError(
       "Too many attempts right now. Please wait a minute and try again.",
